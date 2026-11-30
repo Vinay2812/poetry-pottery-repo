@@ -2,6 +2,7 @@ import type { ApolloServerPlugin } from "@apollo/server";
 import { type DocumentNode, GraphQLError, visit } from "graphql";
 
 import type { GqlContext } from "@/common/types/express";
+import { keyMatches } from "@/common/visitor-ip";
 import { env } from "@/config/env";
 
 export const SCHEMA_KEY_HEADER = "x-schema-key";
@@ -27,7 +28,10 @@ export function shouldRejectIntrospection(params: {
   if (!params.isProduction || !isIntrospectionDocument(params.document)) {
     return false;
   }
-  return params.providedKey !== params.expectedKey;
+  return (
+    params.providedKey === undefined ||
+    !keyMatches(params.providedKey, params.expectedKey)
+  );
 }
 
 // Introspection stays open outside production (Apollo Sandbox needs it);

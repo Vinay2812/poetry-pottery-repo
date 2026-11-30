@@ -1,18 +1,16 @@
-import { Args, Context, Int, Mutation, Query, Resolver } from "@nestjs/graphql";
+import { Args, Int, Mutation, Query, Resolver } from "@nestjs/graphql";
 
-import { PublicFormThrottle } from "@/common/decorators/throttle.decorators";
-import { AuthGuard } from "@/common/guards/auth.guard";
-import type { GqlContext } from "@/common/types/express";
+import { AuthRequired } from "@/common/decorators/auth.decorators";
+import { CurrentUser } from "@/common/decorators/current-user.decorator";
+import { StrictThrottle } from "@/common/decorators/throttle.decorators";
+import type { AuthUser } from "@/common/clerk/clerk.type";
 
 import { VisitsService } from "./visits.service";
 import { StudioVisit, StudioVisitInput, VisitDay } from "./visits.type";
 
 @Resolver(() => StudioVisit)
 export class VisitsResolver {
-  constructor(
-    private readonly visits: VisitsService,
-    private readonly authGuard: AuthGuard,
-  ) {}
+  constructor(private readonly visits: VisitsService) {}
 
   @Query(() => [VisitDay])
   studioVisitAvailability(
@@ -22,14 +20,14 @@ export class VisitsResolver {
     return this.visits.availability(from, days);
   }
 
-  // Anyone can say they are coming by; a signed-in visitor gets it filed against their account.
-  @PublicFormThrottle()
+  // A signed-in visitor asks for a window; it is held only once the studio approves it.
+  @AuthRequired()
+  @StrictThrottle()
   @Mutation(() => StudioVisit)
-  async bookStudioVisit(
+  bookStudioVisit(
     @Args("input") input: StudioVisitInput,
-    @Context() context: GqlContext,
+    @CurrentUser() user: AuthUser,
   ): Promise<StudioVisit> {
-    const user = await this.authGuard.tryAuthenticate(context.req);
-    return this.visits.book(input, user?.db_user_id ?? null);
+    return this.visits.book(input, user.db_user_id);
   }
 }

@@ -6,6 +6,7 @@ fragment AdminStudioVisitFields on AdminStudioVisit {
     name
     phone
     note
+    approved_at
     cancelled_at
   }
   customer {
@@ -25,6 +26,14 @@ query AdminStudioVisits($filter: AdminStudioVisitsFilterInput) {
   }
 }
 
+mutation ApproveStudioVisit($id: String!) {
+  approveStudioVisit(id: $id) {
+    id
+    approved_at
+    cancelled_at
+  }
+}
+
 mutation CancelStudioVisit($id: String!, $reason: String) {
   cancelStudioVisit(id: $id, reason: $reason) {
     id
@@ -33,6 +42,7 @@ mutation CancelStudioVisit($id: String!, $reason: String) {
     name
     phone
     note
+    approved_at
     cancelled_at
   }
 }

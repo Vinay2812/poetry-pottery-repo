@@ -11,7 +11,8 @@ export const jobSchemas = {
   // Fired when a piece becomes buyable again: listed, in stock or made to order.
   "notify.back-in-stock": z.object({ productId: z.number().int() }),
   "mail.send": z.object({
-    to: z.string().min(1),
+    // One proven-shaped recipient, so a malformed producer can never fan a mail out.
+    to: z.email(),
     subject: z.string().min(1),
     html: z.string().min(1),
     text: z.string().optional(),

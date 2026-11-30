@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 
+import { useAuth } from "@clerk/nextjs";
 import { useMutation, useQuery } from "@apollo/client/react";
 import {
   BookStudioVisitDocument,
@@ -11,6 +12,7 @@ import { describeError } from "@/lib/apollo/errors";
 import { useFocusOnShow } from "@/lib/use-focus-on-show";
 import type { VisitFormValues } from "@/lib/validations/visit";
 
+import { useRequireAuth } from "@/features/auth";
 import { ConfirmationLine } from "@/features/content/components/ConfirmationLine";
 import { VisitDayStrip } from "@/features/visits/components/VisitDayStrip";
 import { VisitForm } from "@/features/visits/components/VisitForm";
@@ -66,6 +68,9 @@ export function StudioVisitContainer() {
     : null;
 
   const [book, { loading: isBooking }] = useMutation(BookStudioVisitDocument);
+  // Visits are filed against an account, so a signed-out visitor is sent to sign in first.
+  const { isSignedIn } = useAuth();
+  const requireAuth = useRequireAuth();
 
   const handleSelectDate = useCallback((date: string) => {
     setPickedDate(date);
@@ -102,8 +107,8 @@ export function StudioVisitContainer() {
         setErrorMessage(
           describeError(error, "We could not take that window. Try another."),
         );
-        // A lost race means the calendar on screen is stale; the refetch is the new baseline, and a
-        // window someone else took stops matching `picked`, while one still free stays chosen.
+        // An approval elsewhere may have closed the window; the refetch is the new baseline, and a
+        // window now taken stops matching `picked`, while one still free stays chosen.
         await refetch();
       }
     },
@@ -166,7 +171,8 @@ export function StudioVisitContainer() {
         pickedLabel={pickedLabel}
         isSubmitting={isBooking}
         errorMessage={errorMessage}
-        onSubmit={(values) => void handleSubmit(values)}
+        isSignInNeeded={isSignedIn === false}
+        onSubmit={(values) => requireAuth(() => void handleSubmit(values))}
       />
     </div>
   );

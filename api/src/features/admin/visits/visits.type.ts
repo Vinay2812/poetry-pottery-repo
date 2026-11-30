@@ -9,9 +9,8 @@ export class AdminStudioVisit {
   @Field(() => StudioVisit)
   visit!: StudioVisit;
 
-  // Null when the window was booked without signing in.
-  @Field(() => AdminUserRef, { nullable: true })
-  customer!: AdminUserRef | null;
+  @Field(() => AdminUserRef)
+  customer!: AdminUserRef;
 
   @Field()
   created_at!: Date;
@@ -37,6 +36,10 @@ export class AdminStudioVisitsFilterInput {
   // Cancelled windows are out of the way by default.
   @Field(() => Boolean, { nullable: true })
   include_cancelled?: boolean | null;
+
+  // Only requests waiting on the studio, the same rule the dashboard tile counts.
+  @Field(() => Boolean, { nullable: true })
+  awaiting?: boolean | null;
 
   @Field(() => String, { nullable: true })
   search?: string | null;

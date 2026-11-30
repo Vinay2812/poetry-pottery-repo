@@ -4,7 +4,10 @@ import { Prisma } from "@prisma/client";
 import { clampPage, toPageInfo } from "@/common/pagination/pagination";
 import { PrismaService } from "@/prisma/prisma.service";
 import type { StudioVisit } from "@/features/visits/visits.type";
-import { VisitsService } from "@/features/visits/visits.service";
+import {
+  VisitsService,
+  waitingVisitWhere,
+} from "@/features/visits/visits.service";
 import { searchTerm, toUserRef } from "../admin.type";
 import type {
   AdminStudioVisitsFilterInput,
@@ -27,6 +30,7 @@ export class AdminVisitsService {
     const bounds = clampPage(filter.page, filter.limit, MAX_LIMIT);
     const term = searchTerm(filter.search);
     const where: Prisma.StudioVisitWhereInput = {
+      ...(filter.awaiting ? { AND: [waitingVisitWhere(new Date())] } : {}),
       ...(filter.include_cancelled ? {} : { cancelled_at: null }),
       ...(filter.from || filter.to
         ? {
@@ -48,7 +52,8 @@ export class AdminVisitsService {
     const [rows, total] = await Promise.all([
       this.prisma.studioVisit.findMany({
         where,
-        orderBy: { starts_at: "asc" },
+        // Several requests can share a start, so the id keeps pages stable.
+        orderBy: [{ starts_at: "asc" }, { id: "asc" }],
         skip: bounds.skip,
         take: bounds.limit,
         include: {
@@ -60,11 +65,15 @@ export class AdminVisitsService {
     return {
       items: rows.map(({ user, ...visit }) => ({
         visit,
-        customer: user ? toUserRef(user) : null,
+        customer: toUserRef(user),
         created_at: visit.created_at,
       })),
       page_info: toPageInfo(bounds, total),
     };
+  }
+
+  approve(id: string): Promise<StudioVisit> {
+    return this.visits.approve(id);
   }
 
   cancel(id: string, reason: string | null): Promise<StudioVisit> {

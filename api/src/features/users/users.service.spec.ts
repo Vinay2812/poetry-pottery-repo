@@ -4,6 +4,7 @@ import { UserRole, type User } from "@prisma/client";
 import { WINSTON_MODULE_PROVIDER } from "nest-winston";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ClerkService } from "@/common/clerk/clerk.service";
 import { LockNamespace } from "@/prisma/lock";
 import { PrismaService } from "@/prisma/prisma.service";
 import { EMAIL_TAKEN_MESSAGE, UsersService } from "./users.service";
@@ -32,6 +33,7 @@ const prismaMock = {
 };
 
 const loggerMock = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+const clerkMock = { isLiveUser: vi.fn<ClerkService["isLiveUser"]>() };
 
 async function createService(): Promise<UsersService> {
   // resetAllMocks drops implementations, so the transaction passthrough is restored here.
@@ -42,6 +44,7 @@ async function createService(): Promise<UsersService> {
     providers: [
       UsersService,
       { provide: PrismaService, useValue: prismaMock },
+      { provide: ClerkService, useValue: clerkMock },
       { provide: WINSTON_MODULE_PROVIDER, useValue: loggerMock },
     ],
   }).compile();
@@ -117,6 +120,8 @@ describe("UsersService", () => {
       prismaMock.user.findUnique
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(imported);
+      // The production id is unknown to this Clerk instance.
+      clerkMock.isLiveUser.mockResolvedValue(false);
       prismaMock.user.update.mockResolvedValue({
         ...imported,
         auth_id: "user_dev",
@@ -124,6 +129,7 @@ describe("UsersService", () => {
 
       const result = await service.provisionUser(input);
 
+      expect(clerkMock.isLiveUser).toHaveBeenCalledWith("user_prod");
       expect(prismaMock.user.findUnique).toHaveBeenNthCalledWith(1, {
         where: { auth_id: "user_dev" },
       });
@@ -158,6 +164,54 @@ describe("UsersService", () => {
       expect(prismaMock.user.update).not.toHaveBeenCalled();
       expect(prismaMock.user.create).not.toHaveBeenCalled();
       expect(loggerMock.warn).toHaveBeenCalled();
+    });
+
+    it("refuses to adopt a row whose owner is still a live Clerk account", async () => {
+      // The owner moved to a new address; whoever verified the old one must not inherit the row.
+      const owner = makeUser({ id: 4, auth_id: "user_owner" });
+      prismaMock.user.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(owner);
+      clerkMock.isLiveUser.mockResolvedValue(true);
+
+      const failure: unknown = await service
+        .provisionUser(input)
+        .catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(UnauthorizedException);
+      expect(failure).toHaveProperty("message", EMAIL_TAKEN_MESSAGE);
+      expect(clerkMock.isLiveUser).toHaveBeenCalledWith("user_owner");
+      expect(prismaMock.user.update).not.toHaveBeenCalled();
+      expect(prismaMock.user.create).not.toHaveBeenCalled();
+      expect(loggerMock.warn).toHaveBeenCalledWith(
+        "refused to adopt a user row owned by a live account",
+        expect.objectContaining({ user_id: 4 }),
+      );
+    });
+
+    it("leaves the row alone when Clerk cannot say whether its owner exists", async () => {
+      const owner = makeUser({ id: 4, auth_id: "user_owner" });
+      prismaMock.user.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(owner);
+      clerkMock.isLiveUser.mockRejectedValue(new Error("Clerk is down"));
+
+      await expect(service.provisionUser(input)).rejects.toThrow(
+        "Clerk is down",
+      );
+      expect(prismaMock.user.update).not.toHaveBeenCalled();
+      expect(prismaMock.user.create).not.toHaveBeenCalled();
+    });
+
+    it("does not ask Clerk about an unverified address it already refused", async () => {
+      prismaMock.user.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(makeUser({ id: 4 }));
+
+      await expect(
+        service.provisionUser({ ...input, can_adopt: false }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(clerkMock.isLiveUser).not.toHaveBeenCalled();
     });
 
     it("refreshes the profile when the auth id is already known", async () => {

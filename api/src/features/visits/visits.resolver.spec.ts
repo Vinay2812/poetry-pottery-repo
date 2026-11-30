@@ -2,8 +2,14 @@ import { GUARDS_METADATA } from "@nestjs/common/constants";
 import { Test } from "@nestjs/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { UserRole } from "@prisma/client";
+
+import type { AuthUser } from "@/common/clerk/clerk.type";
 import { AuthGuard } from "@/common/guards/auth.guard";
-import type { GqlContext } from "@/common/types/express";
+import {
+  FORM_THROTTLE_KEY,
+  STRICT_THROTTLE_KEY,
+} from "@/common/guards/gql-throttler.guard";
 import { VisitsResolver } from "./visits.resolver";
 import { VisitsService } from "./visits.service";
 import type { StudioVisit, StudioVisitInput } from "./visits.type";
@@ -12,8 +18,6 @@ const visitsMock = {
   availability: vi.fn<VisitsService["availability"]>(),
   book: vi.fn<VisitsService["book"]>(),
 };
-const authGuardMock = { tryAuthenticate: vi.fn() };
-const context = { req: {} } as GqlContext;
 
 function makeVisit(): StudioVisit {
   return {
@@ -23,6 +27,7 @@ function makeVisit(): StudioVisit {
     name: "Maya",
     phone: "9123456789",
     note: null,
+    approved_at: null,
     cancelled_at: null,
   };
 }
@@ -35,6 +40,11 @@ function makeInput(): StudioVisitInput {
   };
 }
 
+function handlerOf(field: string): (...args: never[]) => unknown {
+  return Object.getOwnPropertyDescriptor(VisitsResolver.prototype, field)
+    ?.value as (...args: never[]) => unknown;
+}
+
 describe("VisitsResolver", () => {
   let resolver: VisitsResolver;
 
@@ -44,9 +54,11 @@ describe("VisitsResolver", () => {
       providers: [
         VisitsResolver,
         { provide: VisitsService, useValue: visitsMock },
-        { provide: AuthGuard, useValue: authGuardMock },
       ],
-    }).compile();
+    })
+      .overrideGuard(AuthGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
     resolver = moduleRef.get(VisitsResolver);
   });
 
@@ -58,32 +70,42 @@ describe("VisitsResolver", () => {
     expect(visitsMock.availability).toHaveBeenCalledWith("2026-09-19", 7);
   });
 
-  it("files a signed-in visitor's window against their account", async () => {
-    authGuardMock.tryAuthenticate.mockResolvedValue({ db_user_id: 7 });
+  it("files the request against the signed-in visitor's account", async () => {
     visitsMock.book.mockResolvedValue(makeVisit());
 
     const input = makeInput();
-    await resolver.bookStudioVisit(input, context);
+    const user: AuthUser = {
+      db_user_id: 7,
+      role: UserRole.USER,
+      auth_id: "user_visitor",
+    };
+    await resolver.bookStudioVisit(input, user);
 
     expect(visitsMock.book).toHaveBeenCalledWith(input, 7);
   });
 
-  it("takes a window from someone who is not signed in", async () => {
-    authGuardMock.tryAuthenticate.mockResolvedValue(null);
-    visitsMock.book.mockResolvedValue(makeVisit());
-
-    await resolver.bookStudioVisit(makeInput(), context);
-
-    expect(visitsMock.book).toHaveBeenCalledWith(expect.anything(), null);
+  it("keeps the calendar public", () => {
+    expect(
+      Reflect.getMetadata(
+        GUARDS_METADATA,
+        handlerOf("studioVisitAvailability"),
+      ),
+    ).toBeUndefined();
   });
 
-  it("leaves both the calendar and the booking open to anyone", () => {
-    for (const field of ["studioVisitAvailability", "bookStudioVisit"]) {
-      const handler = Object.getOwnPropertyDescriptor(
-        VisitsResolver.prototype,
-        field,
-      )?.value as (...args: never[]) => unknown;
-      expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toBeUndefined();
-    }
+  it("turns away a signed-out booking at the guard", () => {
+    const guards = Reflect.getMetadata(
+      GUARDS_METADATA,
+      handlerOf("bookStudioVisit"),
+    ) as unknown[];
+
+    expect(guards).toContain(AuthGuard);
+  });
+
+  it("throttles booking strictly, not as a signed-out form", () => {
+    const handler = handlerOf("bookStudioVisit");
+
+    expect(Reflect.getMetadata(STRICT_THROTTLE_KEY, handler)).toBe(true);
+    expect(Reflect.getMetadata(FORM_THROTTLE_KEY, handler)).toBeUndefined();
   });
 });

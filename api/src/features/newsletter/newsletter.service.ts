@@ -46,17 +46,23 @@ export class NewsletterService {
           data: { email, is_active: false },
           skipDuplicates: true,
         });
-        const row = await this.prisma.newsletterSubscriber.findUniqueOrThrow({
-          where: { email },
-          select: { id: true },
-        });
-        // user_id is unique, so only link when the account is free or already on this row.
-        const linked = await this.linkableUserId(userId, row.id);
-        if (linked !== null) {
-          await this.prisma.newsletterSubscriber.updateMany({
+        // Only an unowned row is linked, and the write checks that again, so typing someone
+        // else's address never moves their row; user_id is unique, so the account must be free.
+        if (userId !== null) {
+          const row = await this.prisma.newsletterSubscriber.findUniqueOrThrow({
             where: { email },
-            data: { user_id: linked },
+            select: { id: true, user_id: true },
           });
+          const linked =
+            row.user_id === null
+              ? await this.linkableUserId(userId, row.id)
+              : null;
+          if (linked !== null) {
+            await this.prisma.newsletterSubscriber.updateMany({
+              where: { email, user_id: null },
+              data: { user_id: linked },
+            });
+          }
         }
         const woken = await this.prisma.newsletterSubscriber.updateMany({
           where: { email, is_active: false },

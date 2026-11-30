@@ -157,7 +157,7 @@ type AdminDashboard {
   revenue_last_30_days: Int!
   today: [AdminAgendaItem!]!
   unread_messages: Int!
-  upcoming_visits: Int!
+  waiting_visits: Int!
 }
 
 input AdminEventInput {
@@ -423,11 +423,12 @@ input AdminSiteSettingsInput {
 
 type AdminStudioVisit {
   created_at: DateTime!
-  customer: AdminUserRef
+  customer: AdminUserRef!
   visit: StudioVisit!
 }
 
 input AdminStudioVisitsFilterInput {
+  awaiting: Boolean
   from: DateTime
   include_cancelled: Boolean
   limit: Int
@@ -914,6 +915,7 @@ type Mutation {
   addOrderNote(input: AddOrderNoteInput!): Order!
   addToCart(input: AddToCartInput!): Cart!
   adjustProductStock(delta: Int!, id: Int!, reason: String!): Product!
+  approveStudioVisit(id: String!): StudioVisit!
   bookStudioVisit(input: StudioVisitInput!): StudioVisit!
   bookWorkshop(input: BookWorkshopInput!): WorkshopBooking!
   cancelEvent(id: Int!, reason: String): Event!
@@ -1434,6 +1436,7 @@ type SitemapEntry {
 }
 
 type StudioVisit {
+  approved_at: DateTime
   cancelled_at: DateTime
   ends_at: DateTime!
   id: String!

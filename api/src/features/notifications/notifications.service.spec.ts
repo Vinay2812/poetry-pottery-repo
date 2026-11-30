@@ -6,15 +6,29 @@ import { PrismaService } from "@/prisma/prisma.service";
 import { NotificationsService } from "./notifications.service";
 
 const prismaMock = {
-  product: { findUnique: vi.fn() },
+  product: { findUnique: vi.fn(), findFirst: vi.fn() },
   batchNotification: {
     findUnique: vi.fn(),
     upsert: vi.fn(),
+    updateMany: vi.fn(),
     deleteMany: vi.fn(),
     updateManyAndReturn: vi.fn(),
   },
 };
 const mailMock = { enqueue: vi.fn() };
+
+// The released-piece filter, with its clock left open.
+const ANY_DATE: unknown = expect.any(Date);
+const RELEASED: unknown = {
+  OR: [
+    { collection_id: null },
+    {
+      collection: {
+        OR: [{ starts_at: null }, { starts_at: { lte: ANY_DATE } }],
+      },
+    },
+  ],
+};
 
 const PIECE = {
   id: 4,
@@ -30,6 +44,7 @@ describe("NotificationsService", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     prismaMock.product.findUnique.mockResolvedValue(PIECE);
+    prismaMock.product.findFirst.mockResolvedValue(PIECE);
     prismaMock.batchNotification.findUnique.mockResolvedValue(null);
     prismaMock.batchNotification.upsert.mockResolvedValue({ id: 1 });
     const moduleRef = await Test.createTestingModule({
@@ -85,10 +100,67 @@ describe("NotificationsService", () => {
         "valid email",
       );
 
-      prismaMock.product.findUnique.mockResolvedValue(null);
+      prismaMock.product.findFirst.mockResolvedValue(null);
       await expect(service.watch(4, "maya@example.com", null)).rejects.toThrow(
         "no longer listed",
       );
+    });
+
+    it("treats a piece whose collection has not opened as missing", async () => {
+      prismaMock.product.findFirst.mockResolvedValue(null);
+
+      await expect(service.watch(4, "maya@example.com", 7)).rejects.toThrow(
+        "no longer listed",
+      );
+      expect(prismaMock.product.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 4, ...(RELEASED as object) } }),
+      );
+      expect(prismaMock.batchNotification.upsert).not.toHaveBeenCalled();
+    });
+
+    it("links a signed-in account to an unclaimed row for its address", async () => {
+      prismaMock.batchNotification.findUnique.mockResolvedValue({
+        notified_at: null,
+      });
+      // The row the upsert landed on decides, so a guest's row created a moment ago still links.
+      prismaMock.batchNotification.upsert.mockResolvedValue({ user_id: null });
+
+      await service.watch(4, "maya@example.com", 7);
+
+      expect(prismaMock.batchNotification.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ update: { notified_at: null } }),
+      );
+      // The link is its own write, re-checking the row is still unowned.
+      expect(prismaMock.batchNotification.updateMany).toHaveBeenCalledWith({
+        where: { email: "maya@example.com", product_id: 4, user_id: null },
+        data: { user_id: 7 },
+      });
+    });
+
+    it("never moves a row another account owns onto the caller", async () => {
+      // Typing someone else's address must not hand their alert to you.
+      prismaMock.batchNotification.findUnique.mockResolvedValue({
+        notified_at: null,
+      });
+      prismaMock.batchNotification.upsert.mockResolvedValue({ user_id: 3 });
+
+      await service.watch(4, "maya@example.com", 7);
+
+      expect(prismaMock.batchNotification.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ update: { notified_at: null } }),
+      );
+      expect(prismaMock.batchNotification.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("leaves a guest's watch unowned", async () => {
+      prismaMock.batchNotification.findUnique.mockResolvedValue({
+        notified_at: null,
+        user_id: null,
+      });
+
+      await service.watch(4, "maya@example.com", null);
+
+      expect(prismaMock.batchNotification.updateMany).not.toHaveBeenCalled();
     });
   });
 

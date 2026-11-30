@@ -100,19 +100,19 @@ export function archivedProductWhere(
   return { NOT: availableProductWhere(now) };
 }
 
+// A collection is public from its start date; one without a date always is.
+export function releasedCollectionWhere(
+  now = new Date(),
+): Prisma.CollectionWhereInput {
+  return { OR: [{ starts_at: null }, { starts_at: { lte: now } }] };
+}
+
 // A piece in a collection that has not opened is not public yet: off the shelf, out of the archive, no page.
 export function releasedProductWhere(
   now = new Date(),
 ): Prisma.ProductWhereInput {
   return {
-    OR: [
-      { collection_id: null },
-      {
-        collection: {
-          OR: [{ starts_at: null }, { starts_at: { lte: now } }],
-        },
-      },
-    ],
+    OR: [{ collection_id: null }, { collection: releasedCollectionWhere(now) }],
   };
 }
 
@@ -339,8 +339,9 @@ export class ProductsService {
   }
 
   async related(slug: string, limit: number): Promise<Product[]> {
-    const product = await this.prisma.product.findUnique({
-      where: { slug },
+    // An unreleased piece has no page, so it has no neighbours either.
+    const product = await this.prisma.product.findFirst({
+      where: { slug, ...releasedProductWhere() },
       select: { id: true, categories: { select: { id: true } } },
     });
     if (!product) return [];
@@ -456,8 +457,9 @@ export class ProductsService {
     const productWhere = archive
       ? archiveListingWhere(now)
       : availableProductWhere(now);
+    // A collection that has not opened is not public yet, like its pieces.
     const row = await this.prisma.collection.findFirst({
-      where: { slug },
+      where: { slug, ...releasedCollectionWhere(now) },
       include: {
         _count: { select: { products: { where: productWhere } } },
       },
@@ -496,7 +498,9 @@ export class ProductsService {
             },
           },
         }),
+        // A collection that has not opened is not public, so it is no filter option either.
         this.prisma.collection.findMany({
+          where: releasedCollectionWhere(),
           orderBy: [{ created_at: "desc" }],
           select: {
             slug: true,
@@ -508,6 +512,7 @@ export class ProductsService {
         }),
         this.prisma.product.groupBy({
           by: ["material"],
+          where: releasedProductWhere(),
           orderBy: { material: "asc" },
         }),
         this.countMaterials(countWhere(count?.materials)),

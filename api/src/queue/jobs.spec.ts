@@ -79,6 +79,18 @@ describe("mail send job payload", () => {
     ).toThrow();
   });
 
+  it("takes exactly one well-formed recipient, so a bad producer cannot fan a mail out", () => {
+    for (const to of [
+      "not-an-address",
+      "a@example.com, b@example.com",
+      "a@example.com;b@example.com",
+      "Potter <potter@example.com>",
+      "potter@example.com\r\nBcc: x@example.com",
+    ]) {
+      expect(() => jobSchemas["mail.send"].parse({ ...message, to })).toThrow();
+    }
+  });
+
   it("rejects a missing field, a wrong type and a non-object", () => {
     expect(() =>
       jobSchemas["mail.send"].parse({

@@ -15,6 +15,19 @@ import {
 const containing = (value: Record<string, unknown>): unknown =>
   expect.objectContaining(value);
 
+// The released-piece filter, with its clock left open.
+const ANY_DATE: unknown = expect.any(Date);
+const RELEASED = {
+  OR: [
+    { collection_id: null },
+    {
+      collection: {
+        OR: [{ starts_at: null }, { starts_at: { lte: ANY_DATE } }],
+      },
+    },
+  ],
+} as const;
+
 const prismaMock = {
   withTransaction: vi.fn((fn: () => Promise<unknown>) => fn()),
   afterCommit: vi.fn((fn: () => Promise<void> | void) => Promise.resolve(fn())),
@@ -154,7 +167,7 @@ describe("ReviewsService", () => {
     expect(prismaMock.review.groupBy).toHaveBeenCalledWith(
       containing({
         by: ["rating"],
-        where: { product_id: 3, is_hidden: false },
+        where: { product_id: 3, product: RELEASED, is_hidden: false },
       }),
     );
     expect(result.summary).toEqual({
@@ -168,6 +181,36 @@ describe("ReviewsService", () => {
       limit: 5,
       has_more: false,
     });
+  });
+
+  it("shows no reviews for a piece that has not been released", async () => {
+    prismaMock.review.findMany.mockResolvedValue([]);
+    prismaMock.review.groupBy.mockResolvedValue([]);
+
+    await service.list({ product_id: 3 }, 1, 5, null);
+
+    expect(prismaMock.review.findMany).toHaveBeenCalledWith(
+      containing({
+        where: { product_id: 3, product: RELEASED, is_hidden: false },
+      }),
+    );
+  });
+
+  it("shows no reviews for a draft event", async () => {
+    prismaMock.review.findMany.mockResolvedValue([]);
+    prismaMock.review.groupBy.mockResolvedValue([]);
+
+    await service.list({ event_id: 9 }, 1, 5, null);
+
+    expect(prismaMock.review.findMany).toHaveBeenCalledWith(
+      containing({
+        where: {
+          event_id: 9,
+          event: { status: { not: "DRAFT" } },
+          is_hidden: false,
+        },
+      }),
+    );
   });
 
   it("turns a lost duplicate race into a conflict", async () => {
@@ -354,7 +397,7 @@ describe("ReviewsService", () => {
           body: { not: null },
           is_hidden: false,
           OR: [
-            { product: { is_active: true } },
+            { product: { is_active: true, ...RELEASED } },
             { event: { status: { in: ["PUBLISHED", "COMPLETED"] } } },
           ],
         },

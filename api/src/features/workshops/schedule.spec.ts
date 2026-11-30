@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   addDays,
   buildAvailability,
+  checkCapacity,
   DayClosedKind,
   checkSlots,
   fromWallClock,
@@ -313,6 +314,99 @@ describe("checkSlots", () => {
         [],
       ),
     ).toMatchObject({ reason: "Kiln firing" });
+  });
+});
+
+describe("checkCapacity", () => {
+  const at = (date: string, hour: number) =>
+    fromWallClock(date, hour * 60, config.timezone);
+  const occupant = (starts_at: Date, participants: number) => ({
+    starts_at,
+    ends_at: new Date(starts_at.getTime() + 60 * 60_000),
+    participants,
+  });
+
+  it("fits a party that exactly fills the free wheels", () => {
+    expect(
+      checkCapacity(
+        { slot_starts: [at("2026-09-13", 14)], participants: 2 },
+        config,
+        [occupant(at("2026-09-13", 14), 4)],
+      ),
+    ).toEqual({ ok: true });
+  });
+
+  it("refuses when any one hour would run over", () => {
+    expect(
+      checkCapacity(
+        {
+          slot_starts: [at("2026-09-13", 14), at("2026-09-13", 15)],
+          participants: 2,
+        },
+        config,
+        [occupant(at("2026-09-13", 15), 5)],
+      ),
+    ).toEqual({
+      ok: false,
+      reason: "Not enough wheels free for one of those hours",
+    });
+  });
+
+  it("adds up every occupant of the hour and ignores neighbouring hours", () => {
+    const busy = [
+      occupant(at("2026-09-13", 14), 3),
+      occupant(at("2026-09-13", 14), 2),
+      occupant(at("2026-09-13", 13), 6),
+      occupant(at("2026-09-13", 15), 6),
+    ];
+    expect(
+      checkCapacity(
+        { slot_starts: [at("2026-09-13", 14)], participants: 1 },
+        config,
+        busy,
+      ),
+    ).toEqual({ ok: true });
+    expect(
+      checkCapacity(
+        { slot_starts: [at("2026-09-13", 14)], participants: 2 },
+        config,
+        busy,
+      ).ok,
+    ).toBe(false);
+  });
+
+  it("checks only room, so an hour already past or a closed weekday still passes", () => {
+    // Approval may come after the lead time; the calendar rules were checked at request time.
+    expect(
+      checkCapacity(
+        {
+          slot_starts: [at("2026-09-12", 9), at("2026-09-14", 14)],
+          participants: 6,
+        },
+        config,
+        [],
+      ),
+    ).toEqual({ ok: true });
+  });
+
+  it("uses the studio's slot length to decide which occupants share an hour", () => {
+    const half = { slot_minutes: 30, capacity_per_slot: 2 };
+    const start = at("2026-09-13", 14);
+    const later = {
+      starts_at: new Date(start.getTime() + 30 * 60_000),
+      ends_at: new Date(start.getTime() + 60 * 60_000),
+      participants: 2,
+    };
+    expect(
+      checkCapacity({ slot_starts: [start], participants: 2 }, half, [later]),
+    ).toEqual({ ok: true });
+    expect(
+      checkCapacity(
+        { slot_starts: [start], participants: 2 },
+        { slot_minutes: 60, capacity_per_slot: 2 },
+        [later],
+      ).ok,
+    ).toBe(false);
   });
 });
 

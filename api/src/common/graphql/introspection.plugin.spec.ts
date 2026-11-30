@@ -75,4 +75,13 @@ describe("shouldRejectIntrospection", () => {
       }),
     ).toBe(false);
   });
+
+  it("rejects keys of another length instead of throwing on the comparison", () => {
+    // A raw timingSafeEqual throws on unequal lengths; hashing first keeps it a plain no.
+    for (const providedKey of ["", "secre", "secret ", "secretsecret"]) {
+      expect(
+        shouldRejectIntrospection({ ...base, isProduction: true, providedKey }),
+      ).toBe(true);
+    }
+  });
 });

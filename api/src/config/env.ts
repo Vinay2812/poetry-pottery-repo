@@ -83,7 +83,8 @@ export const envSchema = z.object({
   MAIL_FROM: z
     .string()
     .default("Poetry & Pottery <no-reply@poetryandpottery.in>"),
-  BUSINESS_EMAIL: optionalString,
+  // A plain address: the mail queue accepts exactly one recipient per job.
+  BUSINESS_EMAIL: optionalString.pipe(z.email().optional()),
   R2_ACCOUNT_ID: optionalString,
   R2_ACCESS_KEY_ID: optionalString,
   R2_SECRET_ACCESS_KEY: optionalString,

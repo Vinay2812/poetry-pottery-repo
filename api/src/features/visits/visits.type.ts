@@ -53,6 +53,10 @@ export class StudioVisit {
   @Field(() => String, { nullable: true })
   note!: string | null;
 
+  // Null while the studio has not answered; only an approved visit holds its window.
+  @Field(() => Date, { nullable: true })
+  approved_at!: Date | null;
+
   @Field(() => Date, { nullable: true })
   cancelled_at!: Date | null;
 }

@@ -20,7 +20,8 @@ function isSandboxRequest(request: AppRequest): boolean {
 // Clerk's dev-instance handshake redirects document requests, which would bounce the
 // Apollo Sandbox away from /graphql, so it is bypassed for that one route outside production.
 export function clerkAuthMiddleware(): RequestHandler {
-  const middleware = clerkMiddleware();
+  // Only tokens minted for this storefront's own origins are accepted.
+  const middleware = clerkMiddleware({ authorizedParties: env.CORS_ORIGINS });
   return (req: AppRequest, res: AppResponse, next: NextFunction) => {
     if (!env.isProduction && isSandboxRequest(req)) {
       next();

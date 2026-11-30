@@ -7,6 +7,7 @@ import { env } from "@/config/env";
 import { MailService } from "@/mail/mail.service";
 import { PrismaService } from "@/prisma/prisma.service";
 import { UploadsService } from "@/uploads/uploads.service";
+import { ACKNOWLEDGE_WINDOW_MS } from "@/mail/mail.service";
 import { CommissionsService } from "./commissions.service";
 import type { CommissionRequestInput } from "./commissions.type";
 
@@ -15,9 +16,11 @@ const containing = (value: Record<string, unknown>): unknown =>
 
 const prismaMock = {
   withTransaction: vi.fn((fn: () => Promise<unknown>) => fn()),
+  lock: vi.fn().mockResolvedValue(undefined),
   commissionRequest: {
     create: vi.fn(),
     findMany: vi.fn(),
+    findFirst: vi.fn(),
     count: vi.fn(),
     update: vi.fn(),
   },
@@ -67,6 +70,7 @@ describe("CommissionsService", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    prismaMock.commissionRequest.findFirst.mockResolvedValue(null);
     const moduleRef = await Test.createTestingModule({
       providers: [
         CommissionsService,
@@ -93,6 +97,40 @@ describe("CommissionsService", () => {
     });
     expect(mailMock.enqueue).toHaveBeenCalledWith(
       containing({ to: "maya@example.com" }),
+    );
+  });
+
+  it("acknowledges a typed address at most once a day, but files every brief", async () => {
+    prismaMock.commissionRequest.create.mockResolvedValue(row);
+    prismaMock.commissionRequest.findFirst.mockResolvedValue({ id: 3 });
+    env.BUSINESS_EMAIL = "studio@example.com";
+
+    try {
+      await service.create(input(), null);
+    } finally {
+      env.BUSINESS_EMAIL = undefined;
+    }
+
+    // Briefs from one address queue on a lock, then look for one earlier row that day.
+    expect(prismaMock.lock).toHaveBeenCalledWith(expect.any(Number), [
+      "commission",
+      "maya@example.com",
+    ]);
+    const lookup = prismaMock.commissionRequest.findFirst.mock
+      .calls[0]?.[0] as {
+      where: { email: string; created_at: { gte: Date } };
+      select: { id: true };
+    };
+    expect(lookup.select).toEqual({ id: true });
+    const where = lookup.where;
+    expect(where.email).toBe("maya@example.com");
+    expect(Date.now() - where.created_at.gte.getTime()).toBeCloseTo(
+      ACKNOWLEDGE_WINDOW_MS,
+      -3,
+    );
+    expect(mailMock.enqueue).toHaveBeenCalledTimes(1);
+    expect(mailMock.enqueue).toHaveBeenCalledWith(
+      containing({ to: "studio@example.com" }),
     );
   });
 

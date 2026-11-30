@@ -85,6 +85,14 @@ describe("commission briefs", () => {
     expect(row.user_id).toBeNull();
   });
 
+  it("writes back to a typed address once a day, however many briefs it sends", async () => {
+    await harness.commissions.create(brief(), null);
+    await harness.commissions.create(brief(), null);
+
+    expect(await harness.prisma.commissionRequest.count()).toBe(2);
+    expect(mail.to("maya@example.test")).toHaveLength(1);
+  });
+
   it("refuses a photo someone else uploaded, and any photo on a guest brief", async () => {
     const [sender, other] = await makeUsers(harness.prisma, 2);
     if (!sender || !other) throw new Error("no users");

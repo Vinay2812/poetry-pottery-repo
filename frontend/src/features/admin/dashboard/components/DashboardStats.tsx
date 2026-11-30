@@ -3,6 +3,7 @@ import { AdminStatTile } from "@/features/admin/ui";
 import {
   WAITING_EVENT_REQUESTS_HREF,
   WAITING_SESSIONS_HREF,
+  WAITING_VISITS_HREF,
 } from "@/features/admin/dashboard/types";
 
 export interface DashboardStatsProps {
@@ -12,7 +13,7 @@ export interface DashboardStatsProps {
   pendingBookings: string;
   unreadMessages: string;
   newCommissions: string;
-  upcomingVisits: string;
+  waitingVisits: string;
 }
 
 export function DashboardStats({
@@ -22,7 +23,7 @@ export function DashboardStats({
   pendingBookings,
   unreadMessages,
   newCommissions,
-  upcomingVisits,
+  waitingVisits,
 }: DashboardStatsProps) {
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
@@ -51,9 +52,10 @@ export function DashboardStats({
         hint="Nobody has read yet"
       />
       <AdminStatTile
-        label="Visits"
-        value={upcomingVisits}
-        hint="Still ahead of now"
+        label="Visit requests"
+        value={waitingVisits}
+        hint="Waiting on you"
+        href={WAITING_VISITS_HREF}
       />
     </div>
   );

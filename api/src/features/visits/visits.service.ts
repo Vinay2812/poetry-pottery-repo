@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -9,9 +10,12 @@ import { z } from "zod";
 import { env } from "@/config/env";
 import { MailService } from "@/mail/mail.service";
 import {
+  studioVisitApprovedMail,
   studioVisitCancelledMail,
   studioVisitMail,
+  studioVisitRequestedMail,
 } from "@/mail/templates/visits";
+import { LockNamespace } from "@/prisma/lock";
 import { PrismaService } from "@/prisma/prisma.service";
 import { normalisePhone } from "@/features/addresses/address-validation";
 import {
@@ -75,6 +79,11 @@ const visitSchema = z.object({
 });
 
 export type VisitFields = z.infer<typeof visitSchema>;
+
+// Waiting on the studio: a request nobody has approved or turned down whose window is still ahead.
+export function waitingVisitWhere(now: Date): Prisma.StudioVisitWhereInput {
+  return { starts_at: { gte: now }, cancelled_at: null, approved_at: null };
+}
 
 export function parseVisitInput(input: StudioVisitInput): VisitFields {
   const result = visitSchema.safeParse(input);
@@ -164,10 +173,8 @@ export class VisitsService {
     }));
   }
 
-  async book(
-    input: StudioVisitInput,
-    userId: number | null,
-  ): Promise<StudioVisit> {
+  // A signed-in visitor asks for a window; the studio's approval is what takes it.
+  async book(input: StudioVisitInput, userId: number): Promise<StudioVisit> {
     const fields = parseVisitInput(input);
     const startsAt = new Date(input.starts_at);
     if (Number.isNaN(startsAt.getTime())) {
@@ -175,12 +182,15 @@ export class VisitsService {
     }
     const config = await this.config();
     const endsAt = new Date(startsAt.getTime() + VISIT_SLOT_MINUTES * MINUTE);
-    const blackouts = await this.prisma.workshopBlackout.findMany({
-      where: { starts_at: { lt: endsAt }, ends_at: { gt: startsAt } },
-      select: { starts_at: true, ends_at: true, reason: true },
-    });
-    // Hours, grid, lead time and blackouts are checked here; whether the window is free is
-    // left to the unique start, so a taken window always comes back with the same sentence.
+    const [blackouts, taken] = await Promise.all([
+      this.prisma.workshopBlackout.findMany({
+        where: { starts_at: { lt: endsAt }, ends_at: { gt: startsAt } },
+        select: { starts_at: true, ends_at: true, reason: true },
+      }),
+      this.occupants(startsAt, endsAt),
+    ]);
+    // Hours, grid, lead time, blackouts and approved visits are checked here; the approval
+    // itself races on the unique start of approved visits.
     const check = checkSlots(
       { slot_starts: [startsAt], participants: 1, hours: 0.5 },
       config,
@@ -189,35 +199,99 @@ export class VisitsService {
       [],
     );
     if (!check.ok) throw new BadRequestException(check.reason);
+    if (taken.length > 0) {
+      throw new BadRequestException("That window is taken, pick another");
+    }
 
-    // The unique start is the whole race: two people reaching for one window, one insert wins.
-    try {
-      const visit = await this.prisma.studioVisit.create({
+    const visit = await this.prisma.withTransaction(async () => {
+      // One live request per person, so a single account cannot queue up the calendar.
+      await this.prisma.lock(LockNamespace.VISIT_REQUEST, userId);
+      const live = await this.prisma.studioVisit.findFirst({
+        where: {
+          user_id: userId,
+          cancelled_at: null,
+          ends_at: { gt: new Date() },
+        },
+        select: { id: true },
+      });
+      if (live) {
+        throw new BadRequestException(
+          "You already have a studio visit requested. Message us on WhatsApp to change it.",
+        );
+      }
+      return this.prisma.studioVisit.create({
         data: {
           starts_at: startsAt,
           ends_at: endsAt,
           user_id: userId,
           ...fields,
         },
+        include: { user: { select: { email: true } } },
       });
-      if (env.BUSINESS_EMAIL) {
-        await this.mail.enqueue({
-          to: env.BUSINESS_EMAIL,
-          ...studioVisitMail(visit, config.timezone),
-        });
-      }
-      return visit;
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2002"
-      ) {
-        throw new BadRequestException(
-          "Someone just took that window, pick another",
-        );
-      }
-      throw error;
+    });
+    const { user, ...row } = visit;
+    await this.mail.enqueue({
+      to: user.email,
+      ...studioVisitRequestedMail(row, config.timezone),
+    });
+    if (env.BUSINESS_EMAIL) {
+      await this.mail.enqueue({
+        to: env.BUSINESS_EMAIL,
+        ...studioVisitMail(row, config.timezone),
+      });
     }
+    return row;
+  }
+
+  // Admin only: accepting a request is when the window is taken.
+  async approve(id: string): Promise<StudioVisit> {
+    const visit = await this.prisma.studioVisit.findUnique({
+      where: { id },
+      include: { user: { select: { email: true } } },
+    });
+    if (!visit) {
+      throw new NotFoundException("Visit not found");
+    }
+    if (visit.cancelled_at) {
+      throw new BadRequestException("This visit was cancelled");
+    }
+    const { user, ...current } = visit;
+    if (current.approved_at) return current;
+    if (current.starts_at <= new Date()) {
+      throw new BadRequestException(
+        "This window has already begun, so the request can only be cancelled",
+      );
+    }
+    // Read first, so a failed lookup leaves the request unapproved and the retry still mails.
+    const config = await this.config();
+    // Predicated on the state we read, so two admins approving at once land one change.
+    const moved = await this.prisma.studioVisit
+      .updateManyAndReturn({
+        where: { id, approved_at: null, cancelled_at: null },
+        data: { approved_at: new Date() },
+      })
+      .catch((error: unknown) => {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2002"
+        ) {
+          throw new BadRequestException(
+            "Another visit is already approved for that window",
+          );
+        }
+        throw error;
+      });
+    const approved = moved[0];
+    if (!approved) {
+      throw new ConflictException(
+        "This visit was just updated, refresh and try again",
+      );
+    }
+    await this.mail.enqueue({
+      to: user.email,
+      ...studioVisitApprovedMail(approved, config.timezone),
+    });
+    return approved;
   }
 
   // A cancelled window is free again, so it is neither an occupant nor a duplicate.
@@ -229,26 +303,28 @@ export class VisitsService {
     if (!visit) {
       throw new NotFoundException("Visit not found");
     }
-    if (visit.cancelled_at) return visit;
+    const { user, ...current } = visit;
+    if (current.cancelled_at) return current;
 
-    const cancelled = await this.prisma.studioVisit.update({
-      where: { id },
+    // Predicated on the visit still being live, so two cancels mail the visitor once.
+    const moved = await this.prisma.studioVisit.updateManyAndReturn({
+      where: { id, cancelled_at: null },
       data: { cancelled_at: new Date() },
     });
+    const cancelled = moved[0];
+    if (!cancelled) {
+      return this.prisma.studioVisit.findUniqueOrThrow({ where: { id } });
+    }
     const note = reason?.trim().slice(0, 300) || null;
     const config = await this.config();
-    // Only a signed-in visitor left an address; the studio copy carries the phone for the rest.
-    if (visit.user?.email) {
-      await this.mail.enqueue({
-        to: visit.user.email,
-        ...studioVisitCancelledMail(cancelled, config.timezone, note),
-      });
-    }
+    const cancelledMail = studioVisitCancelledMail(
+      cancelled,
+      config.timezone,
+      note,
+    );
+    await this.mail.enqueue({ to: user.email, ...cancelledMail });
     if (env.BUSINESS_EMAIL) {
-      await this.mail.enqueue({
-        to: env.BUSINESS_EMAIL,
-        ...studioVisitCancelledMail(cancelled, config.timezone, note),
-      });
+      await this.mail.enqueue({ to: env.BUSINESS_EMAIL, ...cancelledMail });
     }
     return cancelled;
   }
@@ -259,6 +335,8 @@ export class VisitsService {
         starts_at: { lt: to },
         ends_at: { gt: from },
         cancelled_at: null,
+        // A request waiting on the studio leaves the window open to others.
+        approved_at: { not: null },
       },
       select: { starts_at: true, ends_at: true },
     });

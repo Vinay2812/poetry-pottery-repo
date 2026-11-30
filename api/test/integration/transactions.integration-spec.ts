@@ -1,5 +1,7 @@
+import { OrderStatus } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { orderInclude } from "@/features/orders/orders.service";
 import { LockNamespace } from "@/prisma/lock";
 import { jobSchemas } from "@/queue/jobs";
 import {
@@ -44,6 +46,14 @@ describe("the transaction seam", () => {
     const order = await placeAtQuote(harness, buyer.id, {
       address_id: buyer.address_id,
     });
+    // Only an accepted order takes the piece off the shelf, so only its cancellation brings one back.
+    await harness.orders.applyStatus(
+      await harness.prisma.order.findUniqueOrThrow({
+        where: { id: order.id },
+        include: orderInclude,
+      }),
+      OrderStatus.CONFIRMED,
+    );
     queue.reset();
     mail.reset();
     // Plays the consumer at the instant the job is handed over: the stock it reads must already be committed.

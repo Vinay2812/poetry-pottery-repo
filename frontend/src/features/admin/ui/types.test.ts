@@ -58,11 +58,11 @@ describe("status labels", () => {
     expect(orderStatusLabel(OrderStatus.Refunded)).toBe("Refunded");
   });
 
-  it("explains that a request already holds its place", () => {
+  it("explains that only approval takes the place", () => {
     expect(registrationHoldNote("wheel")).toBe(
-      "A request holds its wheel from the moment it's made; turning it down frees it.",
+      "A request holds nothing until you approve it; approving takes the wheel if one is still free.",
     );
-    expect(registrationHoldNote("seat")).toContain("holds its seats");
+    expect(registrationHoldNote("seat")).toContain("approving takes the seats");
   });
 
   it("lists filter options in the order things happen", () => {

@@ -104,7 +104,7 @@ describe("windowsFor and countOpen", () => {
 });
 
 describe("toConfirmationLine", () => {
-  it("repeats the window and the day back to the visitor", () => {
+  it("repeats the window and the day back and says the studio still has to approve", () => {
     expect(
       toConfirmationLine(
         "Maya",
@@ -112,7 +112,7 @@ describe("toConfirmationLine", () => {
         "2026-09-17T07:00:00.000Z",
       ),
     ).toBe(
-      "Thanks Maya, we have you down for 12:00–12:30 pm on Thursday, 17 September. Come to the gate and ring the bell.",
+      "Thanks Maya, we have your request for 12:00–12:30 pm on Thursday, 17 September. The window is yours once the studio approves it, and we will email you when it does.",
     );
   });
 });

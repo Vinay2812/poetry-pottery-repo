@@ -7,6 +7,7 @@ import {
 import { MailService } from "@/mail/mail.service";
 import { backInStockMail } from "@/mail/templates/notifications";
 import { PrismaService } from "@/prisma/prisma.service";
+import { releasedProductWhere } from "@/features/products/products.service";
 import { parseEmail } from "@/features/newsletter/newsletter.service";
 import { isBuyable } from "@/features/products/shelf";
 import type { BatchNotificationResult } from "./notifications.type";
@@ -26,8 +27,9 @@ export class NotificationsService {
     userId: number | null,
   ): Promise<BatchNotificationResult> {
     const email = parseEmail(rawEmail);
-    const product = await this.prisma.product.findUnique({
-      where: { id: productId },
+    // A piece whose collection has not opened reads as missing here too.
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, ...releasedProductWhere() },
       select: { id: true, is_active: true, is_customizable: true },
     });
     if (!product?.is_active) {
@@ -41,14 +43,20 @@ export class NotificationsService {
       where: { email_product_id: { email, product_id: product.id } },
       select: { notified_at: true },
     });
-    await this.prisma.batchNotification.upsert({
+    const watch = await this.prisma.batchNotification.upsert({
       where: { email_product_id: { email, product_id: product.id } },
       create: { email, product_id: product.id, user_id: userId },
-      update: {
-        notified_at: null,
-        ...(userId === null ? {} : { user_id: userId }),
-      },
+      update: { notified_at: null },
+      select: { user_id: true },
     });
+    // Only an unowned row is linked, and the write checks that again, so typing someone else's
+    // address never moves their row onto your account.
+    if (userId !== null && watch.user_id === null) {
+      await this.prisma.batchNotification.updateMany({
+        where: { email, product_id: product.id, user_id: null },
+        data: { user_id: userId },
+      });
+    }
     return {
       email,
       was_already_waiting: existing !== null && existing.notified_at === null,

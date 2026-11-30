@@ -6,7 +6,7 @@ query AdminDashboard {
     pending_bookings
     unread_messages
     new_commission_requests
-    upcoming_visits
+    waiting_visits
     orders_by_status {
       status
       count

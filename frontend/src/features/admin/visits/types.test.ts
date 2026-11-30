@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyVisitPatch,
+  canApproveVisit,
   canCancelVisit,
   describeWindow,
   toDayEndIso,
@@ -24,9 +25,10 @@ function row(overrides: Partial<VisitRow> = {}): VisitRow {
     name: "Anjali Rao",
     phone: "9123456789",
     note: null,
+    approvedAt: "2026-09-18T04:00:00.000Z",
     cancelledAt: null,
-    customerEmail: null,
-    customerId: null,
+    customerEmail: "anjali@example.com",
+    customerId: 7,
     ...overrides,
   };
 }
@@ -42,6 +44,7 @@ describe("toVisitRow", () => {
           name: "Anjali Rao",
           phone: "9123456789",
           note: "Coming with a friend.",
+          approved_at: "2026-09-18T04:00:00.000Z",
           cancelled_at: null,
         },
         customer: { id: 7, email: "anjali@example.com" },
@@ -49,27 +52,11 @@ describe("toVisitRow", () => {
     ).toMatchObject({
       id: "VIS1",
       note: "Coming with a friend.",
+      approvedAt: "2026-09-18T04:00:00.000Z",
       cancelledAt: null,
       customerEmail: "anjali@example.com",
       customerId: 7,
     });
-  });
-
-  it("leaves the customer off a window booked without signing in", () => {
-    const result = toVisitRow({
-      visit: {
-        id: "VIS2",
-        starts_at: "2026-09-20T06:30:00.000Z",
-        ends_at: "2026-09-20T07:00:00.000Z",
-        name: "Dev",
-        phone: "9876543210",
-        note: null,
-        cancelled_at: null,
-      },
-      customer: null,
-    });
-    expect(result.customerEmail).toBeNull();
-    expect(result.customerId).toBeNull();
   });
 });
 
@@ -94,6 +81,7 @@ describe("toVisitsFilter", () => {
           from: "2026-09-20",
           to: "2026-09-21",
           cancelled: "1",
+          awaiting: "1",
         },
         2,
       ),
@@ -104,6 +92,7 @@ describe("toVisitsFilter", () => {
       from: "2026-09-20T00:00:00.000+05:30",
       to: "2026-09-21T23:59:59.999+05:30",
       include_cancelled: true,
+      awaiting: true,
     });
   });
 
@@ -117,21 +106,43 @@ describe("visit state", () => {
   const before = new Date("2026-09-20T06:00:00.000Z");
   const after = new Date("2026-09-20T08:00:00.000Z");
 
-  it("separates a visit to come, a past one and a cancelled one", () => {
-    expect(toVisitState(null, endsAt, before)).toBe("booked");
-    expect(toVisitState(null, endsAt, after)).toBe("past");
-    expect(toVisitState("2026-09-18T04:00:00.000Z", endsAt, before)).toBe(
-      "cancelled",
-    );
+  const approved = "2026-09-18T04:00:00.000Z";
+
+  it("separates a request, an approved visit, a past one and a cancelled one", () => {
+    expect(toVisitState(null, null, endsAt, before)).toBe("requested");
+    expect(toVisitState(approved, null, endsAt, before)).toBe("approved");
+    expect(toVisitState(approved, null, endsAt, after)).toBe("past");
+    expect(toVisitState(null, null, endsAt, after)).toBe("past");
+    expect(
+      toVisitState(approved, "2026-09-18T05:00:00.000Z", endsAt, before),
+    ).toBe("cancelled");
+  });
+
+  it("lets only a request that has not begun be approved", () => {
+    const startsAt = "2026-09-20T06:30:00.000Z";
+    expect(canApproveVisit("requested", startsAt, before)).toBe(true);
+    expect(
+      canApproveVisit(
+        "requested",
+        startsAt,
+        new Date("2026-09-20T06:45:00.000Z"),
+      ),
+    ).toBe(false);
+    expect(canApproveVisit("approved", startsAt, before)).toBe(false);
+    expect(canApproveVisit("past", startsAt, before)).toBe(false);
+    expect(canApproveVisit("cancelled", startsAt, before)).toBe(false);
+    expect(visitStatusLabel("requested")).toBe("Requested");
+    expect(visitStatusTone("requested")).toBe("warn");
   });
 
   it("labels each state and lets only a visit to come be cancelled", () => {
-    expect(visitStatusLabel("booked")).toBe("Booked");
+    expect(canCancelVisit("requested")).toBe(true);
+    expect(visitStatusLabel("approved")).toBe("Approved");
     expect(visitStatusLabel("past")).toBe("Past");
     expect(visitStatusLabel("cancelled")).toBe("Cancelled");
-    expect(visitStatusTone("booked")).toBe("live");
+    expect(visitStatusTone("approved")).toBe("live");
     expect(visitStatusTone("past")).toBe("neutral");
-    expect(canCancelVisit("booked")).toBe(true);
+    expect(canCancelVisit("approved")).toBe(true);
     expect(canCancelVisit("past")).toBe(false);
     expect(canCancelVisit("cancelled")).toBe(false);
   });
@@ -156,6 +167,20 @@ describe("applyVisitPatch", () => {
     expect(next[0]?.cancelledAt).toBe("2026-09-18T04:00:00.000Z");
     expect(next[1]?.cancelledAt).toBeNull();
   });
+
+  it("stamps only the approved row", () => {
+    const rows = [
+      row({ id: "a", approvedAt: null }),
+      row({ id: "b", approvedAt: null }),
+    ];
+    const next = applyVisitPatch(rows, {
+      kind: "approve",
+      id: "b",
+      at: "2026-09-18T06:00:00.000Z",
+    });
+    expect(next[0]?.approvedAt).toBeNull();
+    expect(next[1]?.approvedAt).toBe("2026-09-18T06:00:00.000Z");
+  });
 });
 
 describe("toVisitTableRow", () => {
@@ -165,9 +190,24 @@ describe("toVisitTableRow", () => {
       statusLabel: "Past",
       statusTone: "neutral",
       canCancel: false,
+      canApprove: false,
     });
     expect(
       toVisitTableRow(row(), new Date("2026-09-19T00:00:00.000Z")),
-    ).toMatchObject({ statusLabel: "Booked", canCancel: true });
+    ).toMatchObject({
+      statusLabel: "Approved",
+      canCancel: true,
+      canApprove: false,
+    });
+    expect(
+      toVisitTableRow(
+        row({ approvedAt: null }),
+        new Date("2026-09-19T00:00:00.000Z"),
+      ),
+    ).toMatchObject({
+      statusLabel: "Requested",
+      canCancel: true,
+      canApprove: true,
+    });
   });
 });

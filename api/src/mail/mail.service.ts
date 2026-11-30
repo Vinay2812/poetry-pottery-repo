@@ -9,6 +9,9 @@ import type { JobPayload } from "@/queue/jobs";
 
 export type MailMessage = JobPayload<"mail.send">;
 
+// A typed address is not proven, so public forms acknowledge it at most once in this window.
+export const ACKNOWLEDGE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 @Injectable()
 export class MailService {
   private readonly transporter: Transporter | null;

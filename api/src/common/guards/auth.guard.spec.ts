@@ -53,6 +53,7 @@ const clerkMock = {
   hasVerifiedPrimaryEmail: vi.fn(),
   getFullName: vi.fn(),
   getImageUrl: vi.fn(),
+  isLiveUser: vi.fn(),
   updatePublicMetadata: vi.fn(() => Promise.resolve()),
 };
 
@@ -286,6 +287,8 @@ describe("AuthGuard", () => {
     clerkMock.hasVerifiedPrimaryEmail.mockReturnValue(true);
     clerkMock.getFullName.mockReturnValue("Potter");
     clerkMock.getImageUrl.mockReturnValue(undefined);
+    // The production id does not exist in this Clerk instance.
+    clerkMock.isLiveUser.mockResolvedValue(false);
     prismaMock.user.update.mockResolvedValue({
       ...imported,
       auth_id: "user_dev",
@@ -294,6 +297,7 @@ describe("AuthGuard", () => {
     const request: FakeRequest = {};
     await authGuard.canActivate(createHttpExecutionContext({ request }));
 
+    expect(clerkMock.isLiveUser).toHaveBeenCalledWith("user_prod");
     expect(prismaMock.user.create).not.toHaveBeenCalled();
     expect(prismaMock.user.update).toHaveBeenCalledWith({
       where: { id: 4 },
@@ -330,6 +334,32 @@ describe("AuthGuard", () => {
     expect(prismaMock.user.update).not.toHaveBeenCalled();
     expect(prismaMock.user.create).not.toHaveBeenCalled();
     expect(clerkMock.updatePublicMetadata).not.toHaveBeenCalled();
+  });
+
+  it("refuses a verified address whose row still belongs to a live account", async () => {
+    // The owner changed address and someone else later verified the old one.
+    const owner = makeUser({ id: 4, auth_id: "user_owner" });
+    mockAuth({ isAuthenticated: true, userId: "user_new", sessionClaims: {} });
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(owner);
+    clerkMock.getUser.mockResolvedValue(clerkUserStub);
+    clerkMock.getPrimaryEmail.mockReturnValue("potter@example.com");
+    clerkMock.hasVerifiedPrimaryEmail.mockReturnValue(true);
+    clerkMock.getFullName.mockReturnValue("Potter");
+    clerkMock.getImageUrl.mockReturnValue(undefined);
+    clerkMock.isLiveUser.mockResolvedValue(true);
+
+    const request: FakeRequest = {};
+    await expect(
+      authGuard.canActivate(createHttpExecutionContext({ request })),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(clerkMock.isLiveUser).toHaveBeenCalledWith("user_owner");
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+    expect(clerkMock.updatePublicMetadata).not.toHaveBeenCalled();
+    expect(request.authenticatedUser).toBeUndefined();
   });
 
   it("rejects when the Clerk profile has no email address", async () => {

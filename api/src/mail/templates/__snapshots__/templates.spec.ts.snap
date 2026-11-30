@@ -195,6 +195,76 @@ Open in admin: https://poetryandpottery.test/dashboard/orders/kiln7ordr9f2a1b3c"
 }
 `;
 
+exports[`studio visit templates > asks the studio to approve a request in the console 1`] = `
+{
+  "html": "<!doctype html><html><body style="margin:0;background:#f5f0e8;font-family:Helvetica,Arial,sans-serif">
+<div style="max-width:560px;margin:0 auto;padding:32px 24px">
+<p style="margin:0 0 24px;font-size:20px;color:#4f6f52;font-weight:700">Poetry &amp; Pottery</p>
+<div style="background:#ffffff;border-radius:16px;padding:28px">
+<h1 style="margin:0 0 12px;font-size:22px;color:#1a1a1a">Someone wants to come by</h1>
+<p style="margin:0;color:#404040;line-height:1.5">Meera asked for a half hour at the studio on Sun, 4 Oct, 5:30 am. Approve it in the console to hold the window.</p>
+<p style="margin:16px 0 4px;font-weight:600;color:#1a1a1a">The request</p><p style="margin:0 0 4px;color:#404040">When: Sun, 4 Oct, 5:30 am</p><p style="margin:0 0 4px;color:#404040">Name: Meera</p><p style="margin:0 0 4px;color:#404040">Phone: 9876543210</p><p style="margin:0 0 4px;color:#404040">Reference: visit_1</p><p style="margin:0 0 4px"><a href="https://wa.me/919876543210?text=Hi%20Meera%2C%20about%20your%20studio%20visit%20request%20for%20Sun%2C%204%20Oct%2C%205%3A30%20am." style="color:#4f6f52">Message them on WhatsApp</a></p><p style="margin:16px 0 4px;font-weight:600;color:#1a1a1a">They said</p><p style="margin:0 0 4px;color:#404040">Bringing my mum</p><p style="margin:24px 0 0"><a href="https://poetryandpottery.test/dashboard/visits" style="display:inline-block;background:#4f6f52;color:#fafaf9;text-decoration:none;padding:12px 24px;border-radius:999px;font-weight:600">Open studio visits</a></p>
+</div>
+<p style="margin:24px 0 0;font-size:12px;color:#737373">You are receiving this because you have an account at Poetry &amp; Pottery.</p>
+</div></body></html>",
+  "subject": "Studio visit request · Sun, 4 Oct, 5:30 am",
+  "text": "Someone wants to come by
+Meera asked for a half hour at the studio on Sun, 4 Oct, 5:30 am. Approve it in the console to hold the window.
+The request
+When: Sun, 4 Oct, 5:30 am
+Name: Meera
+Phone: 9876543210
+Reference: visit_1
+Message them on WhatsApp: https://wa.me/919876543210?text=Hi%20Meera%2C%20about%20your%20studio%20visit%20request%20for%20Sun%2C%204%20Oct%2C%205%3A30%20am.
+
+They said
+Bringing my mum
+Open studio visits: https://poetryandpottery.test/dashboard/visits",
+}
+`;
+
+exports[`studio visit templates > confirms the window once the studio approves it 1`] = `
+{
+  "html": "<!doctype html><html><body style="margin:0;background:#f5f0e8;font-family:Helvetica,Arial,sans-serif">
+<div style="max-width:560px;margin:0 auto;padding:32px 24px">
+<p style="margin:0 0 24px;font-size:20px;color:#4f6f52;font-weight:700">Poetry &amp; Pottery</p>
+<div style="background:#ffffff;border-radius:16px;padding:28px">
+<h1 style="margin:0 0 12px;font-size:22px;color:#1a1a1a">Your studio visit is confirmed</h1>
+<p style="margin:0;color:#404040;line-height:1.5">The half hour on Sun, 4 Oct, 5:30 am is yours. See you at the studio.</p>
+<p style="margin:16px 0 4px;font-weight:600;color:#1a1a1a">Your visit</p><p style="margin:0 0 4px;color:#404040">When: Sun, 4 Oct, 5:30 am</p><p style="margin:0 0 4px;color:#404040">Reference: visit_1</p>
+</div>
+<p style="margin:24px 0 0;font-size:12px;color:#737373">You are receiving this because you have an account at Poetry &amp; Pottery.</p>
+</div></body></html>",
+  "subject": "Studio visit confirmed · Sun, 4 Oct, 5:30 am",
+  "text": "Your studio visit is confirmed
+The half hour on Sun, 4 Oct, 5:30 am is yours. See you at the studio.
+Your visit
+When: Sun, 4 Oct, 5:30 am
+Reference: visit_1",
+}
+`;
+
+exports[`studio visit templates > tells the visitor a request is not held until the studio confirms it 1`] = `
+{
+  "html": "<!doctype html><html><body style="margin:0;background:#f5f0e8;font-family:Helvetica,Arial,sans-serif">
+<div style="max-width:560px;margin:0 auto;padding:32px 24px">
+<p style="margin:0 0 24px;font-size:20px;color:#4f6f52;font-weight:700">Poetry &amp; Pottery</p>
+<div style="background:#ffffff;border-radius:16px;padding:28px">
+<h1 style="margin:0 0 12px;font-size:22px;color:#1a1a1a">We have your visit request</h1>
+<p style="margin:0;color:#404040;line-height:1.5">Thanks for asking to come by on Sun, 4 Oct, 5:30 am. The window is not held yet: we will write again once the studio confirms it.</p>
+<p style="margin:16px 0 4px;font-weight:600;color:#1a1a1a">What you asked for</p><p style="margin:0 0 4px;color:#404040">When: Sun, 4 Oct, 5:30 am</p><p style="margin:0 0 4px;color:#404040">Reference: visit_1</p>
+</div>
+<p style="margin:24px 0 0;font-size:12px;color:#737373">You are receiving this because you have an account at Poetry &amp; Pottery.</p>
+</div></body></html>",
+  "subject": "Studio visit requested · Sun, 4 Oct, 5:30 am",
+  "text": "We have your visit request
+Thanks for asking to come by on Sun, 4 Oct, 5:30 am. The window is not held yet: we will write again once the studio confirms it.
+What you asked for
+When: Sun, 4 Oct, 5:30 am
+Reference: visit_1",
+}
+`;
+
 exports[`workshop booking templates > renders the session request the guest gets 1`] = `
 {
   "html": "<!doctype html><html><body style="margin:0;background:#f5f0e8;font-family:Helvetica,Arial,sans-serif">

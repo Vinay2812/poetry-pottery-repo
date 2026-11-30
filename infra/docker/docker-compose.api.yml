@@ -21,7 +21,7 @@ services:
     # api/.env points at host ports; inside the network the siblings are reached by service name.
     environment:
       DATABASE_URL: "postgresql://${POSTGRES_USER:-poetry}:${POSTGRES_PASSWORD:-poetry}@postgres:5432/${POSTGRES_DB:-poetry_pottery}"
-      REDIS_URL: "redis://redis:6379"
+      REDIS_URL: "redis://${REDIS_PASSWORD:+:${REDIS_PASSWORD}@}redis:6379"
       RABBITMQ_URL: "amqp://${RABBITMQ_USER:-poetry}:${RABBITMQ_PASSWORD:-poetry}@rabbitmq:5672"
       EMBEDDINGS_CACHE_DIR: "/app/.cache/models"
     ports:
@@ -49,7 +49,7 @@ services:
     env_file: ../../api/.env
     environment:
       DATABASE_URL: "postgresql://${POSTGRES_USER:-poetry}:${POSTGRES_PASSWORD:-poetry}@postgres:5432/${POSTGRES_DB:-poetry_pottery}"
-      REDIS_URL: "redis://redis:6379"
+      REDIS_URL: "redis://${REDIS_PASSWORD:+:${REDIS_PASSWORD}@}redis:6379"
       RABBITMQ_URL: "amqp://${RABBITMQ_USER:-poetry}:${RABBITMQ_PASSWORD:-poetry}@rabbitmq:5672"
       QUEUE_CONSUMERS_ENABLED: "false"
     command: ["pnpm", "exec", "prisma", "migrate", "deploy"]

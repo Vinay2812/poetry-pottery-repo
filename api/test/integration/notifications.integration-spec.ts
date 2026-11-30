@@ -1,5 +1,7 @@
+import { OrderStatus } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { orderInclude } from "@/features/orders/orders.service";
 import {
   createHarness,
   type Harness,
@@ -78,6 +80,15 @@ describe("next-batch notifications", () => {
     expect(mail.sent).toEqual([]);
   });
 
+  // Pieces leave the shelf when the studio accepts the order, not when it is placed.
+  async function accept(orderId: string): Promise<void> {
+    const row = await harness.prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+      include: orderInclude,
+    });
+    await harness.orders.applyStatus(row, OrderStatus.CONFIRMED);
+  }
+
   it("announces the piece a cancelled order put back on an empty shelf", async () => {
     const [buyer] = await makeUsers(harness.prisma, 1);
     if (!buyer) throw new Error("no user");
@@ -86,6 +97,7 @@ describe("next-batch notifications", () => {
     const order = await placeAtQuote(harness, buyer.id, {
       address_id: buyer.address_id,
     });
+    await accept(order.id);
     const sold = await harness.prisma.product.findUniqueOrThrow({
       where: { id: piece.id },
       select: { stock: true },
@@ -106,6 +118,7 @@ describe("next-batch notifications", () => {
     const order = await placeAtQuote(harness, buyer.id, {
       address_id: buyer.address_id,
     });
+    await accept(order.id);
     queue.reset();
 
     await harness.orders.cancel(buyer.id, order.id, "changed my mind");

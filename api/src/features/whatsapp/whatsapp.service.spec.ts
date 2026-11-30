@@ -1,12 +1,12 @@
 import { Test } from "@nestjs/testing";
 import { BadRequestException } from "@nestjs/common";
 import { WhatsAppDirection } from "@prisma/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { env } from "@/config/env";
 import { MailService } from "@/mail/mail.service";
 import { PrismaService } from "@/prisma/prisma.service";
-import { WhatsAppService } from "./whatsapp.service";
+import { storefrontPageUrl, WhatsAppService } from "./whatsapp.service";
 import type {
   RecordWhatsAppMessageInput,
   SendWhatsAppReplyInput,
@@ -150,6 +150,71 @@ describe("WhatsAppService", () => {
 
       expect(prismaMock.whatsAppMessage.create).toHaveBeenCalledWith({
         data: containing({ page_url: null }),
+      });
+    });
+  });
+
+  describe("page url", () => {
+    const storefront = env.FRONTEND_URL;
+
+    beforeEach(() => {
+      env.FRONTEND_URL = "https://poetrypottery.test";
+    });
+
+    afterEach(() => {
+      env.FRONTEND_URL = storefront;
+    });
+
+    it("keeps a page on the storefront's own origin", () => {
+      expect(storefrontPageUrl("https://poetrypottery.test/orders/abc")).toBe(
+        "https://poetrypottery.test/orders/abc",
+      );
+    });
+
+    it("drops a page on any other origin, scheme or port", () => {
+      for (const url of [
+        "https://evil.test/orders/abc",
+        "https://poetrypottery.test.evil.test/",
+        "http://poetrypottery.test/orders/abc",
+        "https://poetrypottery.test:8443/orders/abc",
+        "javascript:alert(1)",
+        "not a url",
+      ]) {
+        expect(storefrontPageUrl(url)).toBeNull();
+      }
+    });
+
+    it("treats nothing as nothing", () => {
+      expect(storefrontPageUrl(null)).toBeNull();
+      expect(storefrontPageUrl(undefined)).toBeNull();
+      expect(storefrontPageUrl("")).toBeNull();
+    });
+
+    it("never files a link to somewhere else with the message", async () => {
+      prismaMock.whatsAppMessage.create.mockResolvedValue(row);
+
+      await service.record(
+        recordInput({ page_url: "https://evil.test/phish" }),
+        null,
+      );
+
+      expect(prismaMock.whatsAppMessage.create).toHaveBeenCalledWith({
+        data: containing({ page_url: null }),
+      });
+    });
+
+    it("files a storefront page with the message", async () => {
+      prismaMock.whatsAppMessage.create.mockResolvedValue(row);
+
+      await service.record(
+        recordInput({ page_url: "https://poetrypottery.test/orders/abc123" }),
+        null,
+      );
+
+      expect(prismaMock.whatsAppMessage.create).toHaveBeenCalledWith({
+        data: containing({
+          page_url: "https://poetrypottery.test/orders/abc123",
+        }),
       });
     });
   });

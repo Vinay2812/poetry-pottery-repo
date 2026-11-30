@@ -203,9 +203,13 @@ describe("AdminDashboardService", () => {
     const summary = await service.summary(now);
 
     expect(summary.new_commission_requests).toBe(3);
-    expect(summary.upcoming_visits).toBe(2);
+    expect(summary.waiting_visits).toBe(2);
     expect(prismaMock.studioVisit.count).toHaveBeenCalledWith({
-      where: { starts_at: { gte: now }, cancelled_at: null },
+      where: {
+        starts_at: { gte: now },
+        cancelled_at: null,
+        approved_at: null,
+      },
     });
   });
 

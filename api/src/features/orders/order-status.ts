@@ -6,14 +6,32 @@ export const CUSTOMER_CANCELLABLE: readonly OrderStatus[] = [
   OrderStatus.CONFIRMED,
 ];
 
-// Stock is held from placement until the order is cancelled or refunded.
+// Stock leaves the shelf only once the studio accepts the order, and comes back on cancel or refund.
+// A pending order is a request, so any number of them never take a piece off sale.
 export const STOCK_HOLDING: readonly OrderStatus[] = [
-  OrderStatus.PENDING,
   OrderStatus.CONFIRMED,
   OrderStatus.PAID,
   OrderStatus.SHIPPED,
   OrderStatus.DELIVERED,
 ];
+
+// A redeemed coupon counts from placement, so the quoted discount cannot vanish before approval.
+export const COUPON_HOLDING: readonly OrderStatus[] = [
+  OrderStatus.PENDING,
+  ...STOCK_HOLDING,
+];
+
+export function takesStock(from: OrderStatus, to: OrderStatus): boolean {
+  return !STOCK_HOLDING.includes(from) && STOCK_HOLDING.includes(to);
+}
+
+export function releasesStock(from: OrderStatus, to: OrderStatus): boolean {
+  return STOCK_HOLDING.includes(from) && !STOCK_HOLDING.includes(to);
+}
+
+export function releasesCoupon(from: OrderStatus, to: OrderStatus): boolean {
+  return COUPON_HOLDING.includes(from) && !COUPON_HOLDING.includes(to);
+}
 
 // Once paid, the only way back is a refund, so a paid, shipped or delivered order never cancels.
 const ADMIN_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {

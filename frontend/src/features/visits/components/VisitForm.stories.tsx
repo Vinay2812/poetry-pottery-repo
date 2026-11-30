@@ -18,6 +18,7 @@ const meta = {
   args: {
     pickedLabel: "12:00–12:30 pm on Saturday 19 September",
     isSubmitting: false,
+    isSignInNeeded: false,
     errorMessage: null,
     onSubmit: fn(),
   },
@@ -32,6 +33,8 @@ export const WindowPicked: Story = {};
 export const NoWindowPicked: Story = { args: { pickedLabel: null } };
 
 export const Submitting: Story = { args: { isSubmitting: true } };
+
+export const SignedOut: Story = { args: { isSignInNeeded: true } };
 
 export const WindowJustTaken: Story = {
   args: {

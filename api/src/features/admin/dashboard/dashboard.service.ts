@@ -10,7 +10,8 @@ import { fromWallClock, toWallClock } from "@/features/workshops/schedule";
 import { PrismaService } from "@/prisma/prisma.service";
 import { toUserRef } from "../admin.type";
 import { waitingRegistrationWhere } from "../events/events.service";
-import { waitingBookingWhere } from "../workshops/workshops.service";
+import { waitingVisitWhere } from "@/features/visits/visits.service";
+import { waitingBookingWhere } from "@/features/workshops/workshops.service";
 import {
   type AdminAgendaItem,
   AdminAgendaKind,
@@ -91,7 +92,12 @@ export class AdminDashboardService {
         },
       }),
       this.prisma.studioVisit.findMany({
-        where: { starts_at: inDay, cancelled_at: null },
+        // Only an approved visit is someone actually coming.
+        where: {
+          starts_at: inDay,
+          cancelled_at: null,
+          approved_at: { not: null },
+        },
         select: { id: true, name: true, starts_at: true, ends_at: true },
       }),
       this.prisma.event.findMany({
@@ -154,7 +160,7 @@ export class AdminDashboardService {
       pendingRegistrations,
       unreadMessages,
       newCommissions,
-      upcomingVisits,
+      waitingVisits,
       lowStock,
       recentOrders,
       recentBookings,
@@ -177,9 +183,7 @@ export class AdminDashboardService {
       this.prisma.commissionRequest.count({
         where: { status: CommissionStatus.NEW },
       }),
-      this.prisma.studioVisit.count({
-        where: { starts_at: { gte: now }, cancelled_at: null },
-      }),
+      this.prisma.studioVisit.count({ where: waitingVisitWhere(now) }),
       this.prisma.product.findMany({
         where: {
           is_active: true,
@@ -232,7 +236,7 @@ export class AdminDashboardService {
       pending_registrations: pendingRegistrations,
       unread_messages: unreadMessages,
       new_commission_requests: newCommissions,
-      upcoming_visits: upcomingVisits,
+      waiting_visits: waitingVisits,
       low_stock: lowStock,
       today,
       recent_orders: recentOrders.map((order) => ({

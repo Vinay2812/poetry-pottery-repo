@@ -22,6 +22,7 @@ import {
   configInclude,
   toBooking,
   toConfig,
+  waitingBookingWhere,
   WorkshopsService,
 } from "@/features/workshops/workshops.service";
 import type { WorkshopConfig } from "@/features/workshops/workshops.type";
@@ -60,13 +61,6 @@ export function toAdminBooking(
     customer: toUserRef(row.user),
     next_statuses: nextAdminStatuses(row.status, row.total, row.starts_at, now),
   };
-}
-
-// Waiting on the studio means a request whose session has not begun; the dashboard counts the same.
-export function waitingBookingWhere(
-  now: Date,
-): Prisma.WorkshopBookingWhereInput {
-  return { status: RegistrationStatus.PENDING, starts_at: { gte: now } };
 }
 
 // The studio day has to hold at least one slot, and a slot has to fit inside it.

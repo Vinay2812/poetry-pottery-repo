@@ -23,6 +23,7 @@ export interface VisitsTableProps {
   isBusy: boolean;
   busyId: string | null;
   emptyMessage: string;
+  onApprove: (id: string) => void;
   onCancel: (id: string) => void;
 }
 
@@ -31,6 +32,7 @@ export function VisitsTable({
   isBusy,
   busyId,
   emptyMessage,
+  onApprove,
   onCancel,
 }: VisitsTableProps) {
   return (
@@ -61,11 +63,9 @@ export function VisitsTable({
               <span className="block text-[12px] text-muted-foreground tnum">
                 {row.phone}
               </span>
-              {row.customerEmail !== null && (
-                <span className="block text-[12px] wrap-anywhere text-muted-foreground">
-                  {row.customerEmail}
-                </span>
-              )}
+              <span className="block text-[12px] wrap-anywhere text-muted-foreground">
+                {row.customerEmail}
+              </span>
             </td>
             <td className={`${ADMIN_TD} max-w-72 text-muted-foreground`}>
               {row.note === null ? "—" : row.note}
@@ -74,17 +74,30 @@ export function VisitsTable({
               <AdminStatusPill label={row.statusLabel} tone={row.statusTone} />
             </td>
             <td className={ADMIN_TD}>
-              {row.canCancel && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={busyId === row.id}
-                  onClick={() => onCancel(row.id)}
-                >
-                  Cancel
-                </Button>
-              )}
+              <div className="flex gap-2 whitespace-nowrap">
+                {row.canApprove && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busyId === row.id}
+                    onClick={() => onApprove(row.id)}
+                  >
+                    Approve
+                  </Button>
+                )}
+                {row.canCancel && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busyId === row.id}
+                    onClick={() => onCancel(row.id)}
+                  >
+                    Cancel
+                  </Button>
+                )}
+              </div>
             </td>
           </tr>
         ))}

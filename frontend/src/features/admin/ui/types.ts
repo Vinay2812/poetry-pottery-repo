@@ -67,13 +67,13 @@ export function orderStatusLabel(status: OrderStatus): string {
   return ORDER_LABEL[status];
 }
 
-/** What a request holds from the moment it is made: a wheel for a session, seats for an event. */
+/** What approving a request takes: a wheel for a session, seats for an event. */
 export type RegistrationHold = "wheel" | "seat";
 
 const HOLD_NOTE: Record<RegistrationHold, string> = {
   wheel:
-    "A request holds its wheel from the moment it's made; turning it down frees it.",
-  seat: "A request holds its seats from the moment it's made; turning it down frees them.",
+    "A request holds nothing until you approve it; approving takes the wheel if one is still free.",
+  seat: "A request holds nothing until you approve it; approving takes the seats if they are still free.",
 };
 
 export function registrationHoldNote(hold: RegistrationHold): string {

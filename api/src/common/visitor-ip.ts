@@ -7,7 +7,7 @@ export const VISITOR_IP_HEADER = "x-visitor-ip";
 export const VISITOR_KEY_HEADER = "x-visitor-key";
 
 // Hashing first gives both sides one length, so the comparison leaks neither the key nor its size.
-function keyMatches(provided: string, expected: string): boolean {
+export function keyMatches(provided: string, expected: string): boolean {
   const digest = (value: string) => createHash("sha256").update(value).digest();
   return timingSafeEqual(digest(provided), digest(expected));
 }

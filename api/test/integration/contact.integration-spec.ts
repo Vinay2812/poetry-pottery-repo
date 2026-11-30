@@ -82,7 +82,31 @@ describe("contact messages under concurrency", () => {
     expect(rows).toHaveLength(outcome.wins.length);
     expect(rows.every((row) => row.message === body.message)).toBe(true);
     expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length);
-    expect(mail.to(body.email)).toHaveLength(rows.length);
+    // A typed address is never mail-bombed, and a burst still earns its one acknowledgement.
+    expect(mail.to(body.email)).toHaveLength(1);
+  });
+
+  it("acknowledges the first note from an address and stays quiet for a day after", async () => {
+    const body = note(2);
+
+    await harness.contact.send(body);
+    await harness.contact.send(body);
+    await harness.contact.send({ ...body, email: body.email.toUpperCase() });
+
+    expect(await harness.prisma.contactMessage.count()).toBe(3);
+    expect(mail.to(body.email)).toHaveLength(1);
+  });
+
+  it("acknowledges again once the earlier note is a day old", async () => {
+    const body = note(3);
+    await harness.contact.send(body);
+    await harness.prisma.contactMessage.updateMany({
+      data: { created_at: new Date(Date.now() - 25 * 60 * 60 * 1000) },
+    });
+
+    await harness.contact.send(body);
+
+    expect(mail.to(body.email)).toHaveLength(2);
   });
 
   it("turns away blank and oversized notes before anything is written", async () => {

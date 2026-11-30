@@ -34,8 +34,10 @@ import { readGift } from "./gift";
 import {
   canTransition,
   CUSTOMER_CANCELLABLE,
+  releasesCoupon,
+  releasesStock,
   STATUS_TIMESTAMP,
-  STOCK_HOLDING,
+  takesStock,
 } from "./order-status";
 import type { Cart } from "@/features/cart/cart.type";
 import { readCustomisation } from "@/features/cart/selections";
@@ -118,6 +120,9 @@ export function toOrder(row: OrderRow, now = new Date()): Order {
   };
 }
 
+// Orders waiting on the studio per customer; each one mails the studio, so the queue stays short.
+export const MAX_PENDING_ORDERS = 3;
+
 export const CART_CHANGED =
   "Your cart changed since you opened checkout. Check the new total and place the order again.";
 
@@ -186,7 +191,7 @@ export class OrdersService {
   }
 
   // Pins every piece in the cart for the rest of the transaction, so a price, an option or the
-  // active flag cannot move between the quote and the decrement. Ordered by id so two carts
+  // active flag cannot move between the quote and the order lines. Ordered by id so two carts
   // holding the same pieces can never deadlock against each other.
   // Locking the lines too makes a racing remove wait, so its photo release sees the order items.
   private async lockCart(userId: number): Promise<void> {
@@ -236,13 +241,13 @@ export class OrdersService {
         );
       }
 
-      for (const item of available) {
-        const taken = await this.shelf.take(item.product, item.quantity);
-        if (!taken) {
-          throw new BadRequestException(
-            `${item.product.name} sold out while you were checking out`,
-          );
-        }
+      const pending = await this.prisma.order.count({
+        where: { user_id: userId, status: OrderStatus.PENDING },
+      });
+      if (pending >= MAX_PENDING_ORDERS) {
+        throw new BadRequestException(
+          `You already have ${pending} orders waiting for the studio. Wait for one to be confirmed or cancel one first.`,
+        );
       }
 
       let couponId: number | null = null;
@@ -428,8 +433,8 @@ export class OrdersService {
     return { cart: await this.cart.get(userId), skipped };
   }
 
-  // Shared by customer cancellation and the admin console; releases stock when an order leaves
-  // the holding states and mails the customer, both settling only once the transaction commits.
+  // Shared by customer cancellation and the admin console: takes stock on approval, gives it
+  // back on cancel or refund, and mails the customer once the transaction commits.
   async applyStatus(
     current: OrderRow,
     next: OrderStatus,
@@ -460,18 +465,19 @@ export class OrdersService {
           "This order was just updated, refresh and try again",
         );
       }
-      const releasesStock =
-        STOCK_HOLDING.includes(current.status) && !STOCK_HOLDING.includes(next);
-      if (releasesStock) {
+      if (takesStock(current.status, next)) {
+        await this.takeStock(current);
+      } else if (releasesStock(current.status, next)) {
+        await this.lockProducts(current);
         for (const item of current.items) {
           await this.shelf.release(item.product, item.quantity);
         }
-        if (current.coupon_id !== null) {
-          await this.prisma.coupon.updateMany({
-            where: { id: current.coupon_id, uses_count: { gt: 0 } },
-            data: { uses_count: { decrement: 1 } },
-          });
-        }
+      }
+      if (releasesCoupon(current.status, next) && current.coupon_id !== null) {
+        await this.prisma.coupon.updateMany({
+          where: { id: current.coupon_id, uses_count: { gt: 0 } },
+          data: { uses_count: { decrement: 1 } },
+        });
       }
       const row = await this.prisma.order.findUniqueOrThrow({
         where: { id: current.id },
@@ -480,6 +486,31 @@ export class OrdersService {
       await this.notifyStatus(current.user_id, toOrder(row));
       return row;
     });
+  }
+
+  // Pins the order's pieces in id order, the same order checkout and every approval or release
+  // use, so two status changes sharing pieces cannot deadlock.
+  private async lockProducts(current: OrderRow): Promise<void> {
+    const ids = [...new Set(current.items.map((item) => item.product_id))];
+    await this.prisma.$executeRaw`
+      SELECT id FROM products WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
+  }
+
+  // Accepting an order is when its pieces leave the shelf; the conditional decrement refuses an oversell.
+  private async takeStock(current: OrderRow): Promise<void> {
+    await this.lockProducts(current);
+    for (const item of current.items) {
+      const taken = await this.shelf.take(item.product, item.quantity);
+      if (!taken) {
+        const left = await this.prisma.product.findUnique({
+          where: { id: item.product_id },
+          select: { stock: true },
+        });
+        throw new BadRequestException(
+          `Not enough stock to accept this order: ${item.product_name} has ${left?.stock ?? 0} left, the order needs ${item.quantity}`,
+        );
+      }
+    }
   }
 
   // Admin only: the note is written for the customer, so it goes out as one mail straight away.

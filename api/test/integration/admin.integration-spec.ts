@@ -1,7 +1,12 @@
-import { EventStatus, RegistrationStatus } from "@prisma/client";
+import { EventStatus, OrderStatus, RegistrationStatus } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { SEAT_HOLDING } from "@/features/events/registration-status";
+import {
+  LIVE_STATUSES,
+  SEAT_HOLDING,
+} from "@/features/events/registration-status";
+import { orderInclude } from "@/features/orders/orders.service";
+import { STOCK_HOLDING } from "@/features/orders/order-status";
 import type { AdminEventInput } from "@/features/admin/events/events.type";
 import {
   createHarness,
@@ -55,19 +60,60 @@ describe("admin writes against the storefront", () => {
     return held._sum.seats ?? 0;
   }
 
-  it("keeps the seats guests take while an event edit is in flight", async () => {
+  // Seats are taken by the studio's approval, so a guest "holding" seats means an accepted request.
+  async function requestAndApprove(
+    eventId: number,
+    userId: number,
+    seats: number,
+  ): Promise<string> {
+    const placed = await harness.events.register(userId, {
+      event_id: eventId,
+      seats,
+      accepted_terms: true,
+    });
+    await harness.adminEvents.setRegistrationStatus(
+      placed.id,
+      RegistrationStatus.APPROVED,
+      null,
+    );
+    return placed.id;
+  }
+
+  function pendingRegistrationIds(eventId: number) {
+    return harness.prisma.eventRegistration.findMany({
+      where: { event_id: eventId, status: RegistrationStatus.PENDING },
+      select: { id: true },
+    });
+  }
+
+  function pendingOrders() {
+    return harness.prisma.order.findMany({
+      where: { status: OrderStatus.PENDING },
+      include: orderInclude,
+    });
+  }
+
+  it("keeps the seats the studio accepts while an event edit is in flight", async () => {
     const event = await makeEvent(harness.prisma, 10);
     const users = await makeUsers(harness.prisma, RACERS);
+    for (const user of users) {
+      await harness.events.register(user.id, {
+        event_id: event.id,
+        seats: 1,
+        accepted_terms: true,
+      });
+    }
+    const pending = await pendingRegistrationIds(event.id);
 
     await race<unknown>([
       () => harness.adminEvents.update(event.id, eventInput(15)),
-      ...users.map(
-        (user) => () =>
-          harness.events.register(user.id, {
-            event_id: event.id,
-            seats: 1,
-            accepted_terms: true,
-          }),
+      ...pending.map(
+        (row) => () =>
+          harness.adminEvents.setRegistrationStatus(
+            row.id,
+            RegistrationStatus.APPROVED,
+            null,
+          ),
       ),
     ]);
 
@@ -99,11 +145,7 @@ describe("admin writes against the storefront", () => {
     const event = await makeEvent(harness.prisma, 10);
     const guests = await makeUsers(harness.prisma, 2);
     for (const guest of guests) {
-      await harness.events.register(guest.id, {
-        event_id: event.id,
-        seats: 4,
-        accepted_terms: true,
-      });
+      await requestAndApprove(event.id, guest.id, 4);
     }
 
     await expect(
@@ -119,21 +161,23 @@ describe("admin writes against the storefront", () => {
     expect(await seatsHeld(event.id)).toBe(8);
   });
 
-  it("gives up the last three pieces to either the console or the buyer, never both", async () => {
+  it("gives up the last three pieces to either the console or an accepted order, never both", async () => {
     const product = await makeProduct(harness.prisma, { stock: 5 });
     const [user] = await makeUsers(harness.prisma, 1);
     if (!user) throw new Error("no user");
     await harness.prisma.cartItem.create({
       data: { user_id: user.id, product_id: product.id, quantity: 3 },
     });
+    await placeAtQuote(harness, user.id, {
+      address_id: user.address_id,
+      coupon_code: null,
+    });
+    const [order] = await pendingOrders();
+    if (!order) throw new Error("no pending order");
 
     const outcome = await race<unknown>([
       () => harness.adminProducts.adjustStock(product.id, -3, "Three cracked"),
-      () =>
-        placeAtQuote(harness, user.id, {
-          address_id: user.address_id,
-          coupon_code: null,
-        }),
+      () => harness.orders.applyStatus(order, OrderStatus.CONFIRMED),
     ]);
 
     expect(outcome.wins).toHaveLength(1);
@@ -153,15 +197,18 @@ describe("admin writes against the storefront", () => {
         quantity: 1,
       })),
     });
+    for (const user of users) {
+      await placeAtQuote(harness, user.id, {
+        address_id: user.address_id,
+        coupon_code: null,
+      });
+    }
+    const orders = await pendingOrders();
 
     await race<unknown>([
       () => harness.adminProducts.adjustStock(product.id, 4, "Four more fired"),
-      ...users.map(
-        (user) => () =>
-          placeAtQuote(harness, user.id, {
-            address_id: user.address_id,
-            coupon_code: null,
-          }),
+      ...orders.map(
+        (order) => () => harness.orders.applyStatus(order, OrderStatus.PAID),
       ),
     ]);
 
@@ -169,8 +216,10 @@ describe("admin writes against the storefront", () => {
       where: { id: product.id },
     });
     const sold = await harness.prisma.orderItem.aggregate({
+      where: { order: { status: { in: [...STOCK_HOLDING] } } },
       _sum: { quantity: true },
     });
+    expect(sold._sum.quantity).toBe(RACERS);
     expect(after.stock).toBe(24 - (sold._sum.quantity ?? 0));
   });
 
@@ -178,11 +227,7 @@ describe("admin writes against the storefront", () => {
     const event = await makeEvent(harness.prisma, 10);
     const [user] = await makeUsers(harness.prisma, 1);
     if (!user) throw new Error("no user");
-    await harness.events.register(user.id, {
-      event_id: event.id,
-      seats: 2,
-      accepted_terms: true,
-    });
+    await requestAndApprove(event.id, user.id, 2);
     await harness.adminEvents.setStatus(event.id, EventStatus.COMPLETED);
 
     await expect(
@@ -196,7 +241,7 @@ describe("admin writes against the storefront", () => {
     const registrations = await harness.prisma.eventRegistration.findMany({
       where: { event_id: event.id },
     });
-    expect(registrations[0]?.status).toBe(RegistrationStatus.PENDING);
+    expect(registrations[0]?.status).toBe(RegistrationStatus.APPROVED);
   });
 
   it("leaves no live registration behind when guests book into a cancellation", async () => {
@@ -204,12 +249,17 @@ describe("admin writes against the storefront", () => {
     const users = await makeUsers(harness.prisma, RACERS);
     const early = users.slice(0, 4);
     const late = users.slice(4);
-    for (const guest of early) {
-      await harness.events.register(guest.id, {
-        event_id: event.id,
-        seats: 1,
-        accepted_terms: true,
-      });
+    for (const [index, guest] of early.entries()) {
+      // Half accepted, half still waiting: the sweep must close both.
+      if (index % 2 === 0) {
+        await requestAndApprove(event.id, guest.id, 1);
+      } else {
+        await harness.events.register(guest.id, {
+          event_id: event.id,
+          seats: 1,
+          accepted_terms: true,
+        });
+      }
     }
 
     await race<unknown>([
@@ -231,17 +281,18 @@ describe("admin writes against the storefront", () => {
     // A cancelled evening holds no seats: every guest was either refused or cancelled.
     expect(await seatsHeld(event.id)).toBe(0);
     expect(after.available_seats).toBe(after.total_seats);
+    expect(
+      await harness.prisma.eventRegistration.count({
+        where: { event_id: event.id, status: { in: [...LIVE_STATUSES] } },
+      }),
+    ).toBe(0);
   });
 
   it("lets only one of two concurrent cancellations land and finishes the sweep", async () => {
     const event = await makeEvent(harness.prisma, 10);
     const guests = await makeUsers(harness.prisma, 3);
     for (const guest of guests) {
-      await harness.events.register(guest.id, {
-        event_id: event.id,
-        seats: 2,
-        accepted_terms: true,
-      });
+      await requestAndApprove(event.id, guest.id, 2);
     }
 
     const outcome = await race<unknown>([
@@ -279,6 +330,14 @@ describe("admin writes against the storefront", () => {
     }
     const target = placed[2];
     if (!target) throw new Error("no registration");
+    for (const registration of placed) {
+      if (registration.id === target.id) continue;
+      await harness.adminEvents.setRegistrationStatus(
+        registration.id,
+        RegistrationStatus.APPROVED,
+        null,
+      );
+    }
 
     await race<unknown>([
       () => harness.adminEvents.cancel(event.id, "Kiln repair"),

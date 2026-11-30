@@ -42,4 +42,26 @@ describe("rootFieldLimitRule", () => {
     expect(errorsFor("{ __typename products { id } }", 1)).toEqual([]);
     expect(errorsFor(getIntrospectionQuery(), 1)).toEqual([]);
   });
+
+  it("counts a fragment spread twice as twice the fields", () => {
+    const query = `
+      query { ...Q ...Q }
+      fragment Q on Query { a: products { id } b: products { id } }
+    `;
+    expect(errorsFor(query, 3)).toEqual([
+      "Operation asks for 4 root fields; the limit is 3",
+    ]);
+  });
+
+  it("walks a fragment spread many times only once", () => {
+    // Each fragment spreads the next twice: unmemoised, this is 2^30 walks.
+    const fragments = Array.from(
+      { length: 30 },
+      (_, i) => `fragment F${i} on Query { ...F${i + 1} ...F${i + 1} }`,
+    ).join("\n");
+    const query = `query { ...F0 }\n${fragments}\nfragment F30 on Query { __typename }`;
+    const started = performance.now();
+    expect(errorsFor(query, 2)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });

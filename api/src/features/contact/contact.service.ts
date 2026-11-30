@@ -2,11 +2,12 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 import { z } from "zod";
 
 import { env } from "@/config/env";
-import { MailService } from "@/mail/mail.service";
+import { ACKNOWLEDGE_WINDOW_MS, MailService } from "@/mail/mail.service";
 import {
   contactAcknowledgementMail,
   contactMessageStudioMail,
 } from "@/mail/templates/contact";
+import { LockNamespace } from "@/prisma/lock";
 import { PrismaService } from "@/prisma/prisma.service";
 import { normalisePhone } from "@/features/addresses/address-validation";
 import type { ContactMessageInput } from "./contact.type";
@@ -71,7 +72,27 @@ export class ContactService {
 
   async send(input: ContactMessageInput): Promise<boolean> {
     const fields = parseContactInput(input);
-    const message = await this.prisma.contactMessage.create({ data: fields });
+    // The address is typed, not proven, so it gets one acknowledgement a day; the lock makes a
+    // burst from one address agree on which send is first. The studio still sees every message.
+    const { message, isFirstInWindow } = await this.prisma.withTransaction(
+      async () => {
+        await this.prisma.lock(LockNamespace.ACKNOWLEDGEMENT, [
+          "contact",
+          fields.email,
+        ]);
+        const earlier = await this.prisma.contactMessage.findFirst({
+          where: {
+            email: fields.email,
+            created_at: { gte: new Date(Date.now() - ACKNOWLEDGE_WINDOW_MS) },
+          },
+          select: { id: true },
+        });
+        const created = await this.prisma.contactMessage.create({
+          data: fields,
+        });
+        return { message: created, isFirstInWindow: earlier === null };
+      },
+    );
 
     if (env.BUSINESS_EMAIL) {
       await this.mail.enqueue({
@@ -79,10 +100,12 @@ export class ContactService {
         ...contactMessageStudioMail(message),
       });
     }
-    await this.mail.enqueue({
-      to: message.email,
-      ...contactAcknowledgementMail(),
-    });
+    if (isFirstInWindow) {
+      await this.mail.enqueue({
+        to: message.email,
+        ...contactAcknowledgementMail(),
+      });
+    }
     return true;
   }
 }
