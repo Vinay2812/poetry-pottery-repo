@@ -5,6 +5,7 @@ import { EventStatus, OrderStatus, type Prisma } from "@prisma/client";
 import { WINSTON_MODULE_PROVIDER } from "nest-winston";
 import { Client } from "pg";
 
+import { ClerkService } from "@/common/clerk/clerk.service";
 import { AdminEventsService } from "@/features/admin/events/events.service";
 import { AdminProductsService } from "@/features/admin/products/products.service";
 import { CartService } from "@/features/cart/cart.service";
@@ -51,6 +52,13 @@ class RedisStub {
 
   del(): Promise<void> {
     return Promise.resolve();
+  }
+}
+
+// No Clerk instance behind the sandbox, so every stored owner reads as gone, the way an import does.
+class ClerkStub {
+  isLiveUser(): Promise<boolean> {
+    return Promise.resolve(false);
   }
 }
 
@@ -295,6 +303,7 @@ export function outsideWorld(options: HarnessOptions = {}): Provider[] {
     QueueService,
     MailService,
     { provide: SearchService, useClass: SearchStub },
+    { provide: ClerkService, useClass: ClerkStub },
     {
       provide: StorageService,
       useValue: options.storage ?? new StorageRecorder(),

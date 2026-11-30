@@ -33,7 +33,15 @@ services:
     image: redis:8-alpine
     container_name: poetry-pottery-redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    # A password is required whenever REDIS_PASSWORD is set; deploy.sh insists on one in production.
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command:
+      [
+        "sh",
+        "-c",
+        'exec docker-entrypoint.sh redis-server --appendonly yes $${REDIS_PASSWORD:+--requirepass "$$REDIS_PASSWORD"}',
+      ]
     ports:
       - "${BIND_HOST:-127.0.0.1}:${REDIS_PORT:-6381}:6379"
     networks:
@@ -41,7 +49,11 @@ services:
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test:
+        [
+          "CMD-SHELL",
+          'redis-cli $${REDIS_PASSWORD:+-a "$$REDIS_PASSWORD" --no-auth-warning} ping | grep -q PONG',
+        ]
       interval: 5s
       timeout: 3s
       retries: 10

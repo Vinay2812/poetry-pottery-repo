@@ -5,9 +5,11 @@ import { useCallback, useMemo, useOptimistic, useState } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
 import {
   AdminStudioVisitsDocument,
+  ApproveStudioVisitDocument,
   CancelStudioVisitDocument,
 } from "@/graphql/generated/graphql";
 
+import { useOptimisticAction } from "@/lib/use-optimistic-action";
 import { type ReasonInput, useReasonAction } from "@/lib/use-reason-action";
 import { describeError } from "@/lib/apollo/errors";
 
@@ -39,6 +41,7 @@ export function VisitsContainer() {
   const { values, page, isPending, patch } = useAdminQueryState();
   const search = values.search ?? "";
   const isCancelledShown = values.cancelled === "1";
+  const isAwaitingOnly = values.awaiting === "1";
 
   const filter = useMemo(() => toVisitsFilter(values, page), [values, page]);
 
@@ -57,6 +60,7 @@ export function VisitsContainer() {
   );
 
   const [cancelVisit] = useMutation(CancelStudioVisitDocument);
+  const [approveVisit] = useMutation(ApproveStudioVisitDocument);
   // Read once per visit to the page; a window that closes while it is open waits for a reload.
   const [now] = useState(() => new Date());
 
@@ -82,14 +86,29 @@ export function VisitsContainer() {
     policy: () => "optional",
     requiredMessage: "Say why the visit is off",
     messages: {
-      success: "Visit cancelled and the window is free again",
+      success: "Visit cancelled and the visitor is told",
       failure: "The visit could not be cancelled",
+    },
+  });
+
+  // Approving is what takes the window; a clash with an approved visit comes back as an error toast.
+  const approve = useOptimisticAction({
+    patch: (id: string) =>
+      patchRows({ kind: "approve", id, at: new Date().toISOString() }),
+    run: (id: string) => approveVisit({ variables: { id } }),
+    refresh: refetch,
+    messages: {
+      success: "Visit approved and the visitor is told",
+      failure: "The visit could not be approved",
     },
   });
 
   const pageInfo = result?.page_info;
   const hasFilters =
-    search !== "" || values.from !== undefined || values.to !== undefined;
+    search !== "" ||
+    values.from !== undefined ||
+    values.to !== undefined ||
+    isAwaitingOnly;
 
   if (!result && loading) {
     return (
@@ -111,7 +130,7 @@ export function VisitsContainer() {
       <AdminPageHeader
         eyebrow="Studio"
         title="Visits"
-        description="Half hours booked to come and see the studio."
+        description="Half-hour visit requests. A window is held only once you approve it."
         actions={null}
       />
 
@@ -148,6 +167,19 @@ export function VisitsContainer() {
           />
           Show cancelled
         </Label>
+        <Label
+          htmlFor="visits-awaiting"
+          className="flex h-9 items-center gap-2 text-[13px]"
+        >
+          <Checkbox
+            id="visits-awaiting"
+            checked={isAwaitingOnly}
+            onCheckedChange={(checked) =>
+              patch({ awaiting: checked === true ? "1" : null })
+            }
+          />
+          Waiting on you
+        </Label>
       </AdminToolbar>
 
       {loadError ? (
@@ -160,12 +192,13 @@ export function VisitsContainer() {
         <VisitsTable
           rows={tableRows}
           isBusy={isPending || (loading && result !== undefined)}
-          busyId={cancel.pending}
+          busyId={cancel.pending ?? approve.pending}
           emptyMessage={
             hasFilters
               ? "No visits match that search"
               : "Nobody is coming by yet"
           }
+          onApprove={approve.execute}
           onCancel={cancel.start}
         />
       )}
@@ -183,7 +216,7 @@ export function VisitsContainer() {
       <AdminReasonDialog
         isOpen={cancel.target !== null}
         title="Cancel this visit?"
-        description="The window goes back on offer and the visitor is told, if they left an address."
+        description="The request is closed, any held window goes back on offer, and the visitor is told."
         fieldLabel="Reason"
         hint="Optional. It goes into the email."
         placeholder="The kiln is running that morning"

@@ -52,6 +52,7 @@ function TextField({
 export interface VisitFormProps {
   pickedLabel: string | null;
   isSubmitting: boolean;
+  isSignInNeeded: boolean;
   errorMessage: string | null;
   onSubmit: (values: VisitFormValues) => void;
 }
@@ -59,6 +60,7 @@ export interface VisitFormProps {
 export function VisitForm({
   pickedLabel,
   isSubmitting,
+  isSignInNeeded,
   errorMessage,
   onSubmit,
 }: VisitFormProps) {
@@ -78,7 +80,7 @@ export function VisitForm({
       className="flex flex-col gap-4 border-t border-ash pt-6"
     >
       {pickedLabel ? (
-        <p className="text-[15px]">You are coming by {pickedLabel}.</p>
+        <p className="text-[15px]">You are asking to come by {pickedLabel}.</p>
       ) : (
         <p className="text-[15px] text-muted-foreground">
           Pick a half hour above, then tell us who is coming.
@@ -128,8 +130,13 @@ export function VisitForm({
         className="w-fit"
         disabled={isSubmitting || pickedLabel === null}
       >
-        {isSubmitting ? "Booking…" : "Book the visit"}
+        {isSubmitting ? "Sending…" : "Request the visit"}
       </Button>
+      <p className="text-[13px] text-muted-foreground">
+        {isSignInNeeded
+          ? "You will be asked to sign in first. The studio approves each visit and emails you."
+          : "The studio approves each visit and emails you."}
+      </p>
       <PrivacyNote lead="We use your details to arrange your visit." />
     </form>
   );

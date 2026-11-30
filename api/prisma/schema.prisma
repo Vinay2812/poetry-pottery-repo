@@ -657,6 +657,7 @@ model ContactMessage {
   created_at DateTime @default(now())
 
   @@index([is_read, created_at])
+  @@index([email, created_at])
   @@map("contact_messages")
 }
 
@@ -687,8 +688,8 @@ model WhatsAppMessage {
   @@map("whatsapp_messages")
 }
 
-// Someone coming by the studio for half an hour. One live visit per window, held by a
-// partial unique index on starts_at WHERE cancelled_at IS NULL, which Prisma cannot
+// A signed-in visitor's request for half an hour at the studio. Only an approved, uncancelled
+// visit holds its window, enforced by a partial unique index on starts_at that Prisma cannot
 // express; it is created by hand in the migration, so the plain index is all that is here.
 model StudioVisit {
   id           String    @id @default(nanoid(12))
@@ -697,12 +698,14 @@ model StudioVisit {
   name         String
   phone        String
   note         String?
+  // A request until the studio approves it; only approved visits hold the window.
+  approved_at  DateTime?
   cancelled_at DateTime?
-  user_id      Int?
+  user_id      Int
 
   created_at DateTime @default(now())
 
-  user User? @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([starts_at])
   @@index([user_id])
@@ -740,6 +743,7 @@ model CommissionRequest {
   @@index([is_read, created_at])
   @@index([status, created_at])
   @@index([user_id])
+  @@index([email, created_at])
   @@map("commission_requests")
 }
 

@@ -117,11 +117,12 @@ export function toWindowOptions(
     }));
 }
 
+// A request holds nothing until the studio approves it, so the line promises an answer, not a slot.
 export function toConfirmationLine(
   name: string,
   startsAt: string,
   endsAt: string,
 ): string {
   const day = toLongDayLabel(toDateKey(startsAt));
-  return `Thanks ${name}, we have you down for ${toWindowLabel(startsAt, endsAt)} on ${day}. Come to the gate and ring the bell.`;
+  return `Thanks ${name}, we have your request for ${toWindowLabel(startsAt, endsAt)} on ${day}. The window is yours once the studio approves it, and we will email you when it does.`;
 }

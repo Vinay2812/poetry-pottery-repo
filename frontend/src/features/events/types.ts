@@ -256,7 +256,7 @@ export function toGalleryHeading(eventType: EventType): string {
 }
 
 const SEAT_STAGES = toRequestStages(
-  "We have your request and are holding your seat.",
+  "We have your request. Your seat is held once the studio approves it.",
   "seat",
 );
 

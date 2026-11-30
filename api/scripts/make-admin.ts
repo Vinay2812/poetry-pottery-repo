@@ -2,12 +2,13 @@ import { clerkClient } from "@clerk/express";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, UserRole } from "@prisma/client";
 
+import { ClerkService } from "@/common/clerk/clerk.service";
 import { env } from "@/config/env";
 
 // Promotes a Clerk user to admin, creating the database row if needed: `pnpm make-admin you@example.com`.
 async function main(): Promise<void> {
-  const email = process.argv[2];
-  if (!email) {
+  const requestedEmail = process.argv[2];
+  if (!requestedEmail) {
     throw new Error("Usage: pnpm make-admin <email>");
   }
   const prisma = new PrismaClient({
@@ -16,16 +17,39 @@ async function main(): Promise<void> {
   try {
     // Sign-in alone does not create the database row, so resolve the Clerk user and upsert.
     const { data: matches } = await clerkClient.users.getUserList({
-      emailAddress: [email],
+      emailAddress: [requestedEmail],
     });
     const clerkUser = matches[0];
     if (!clerkUser || matches.length !== 1) {
-      throw new Error(`Expected exactly one Clerk user for ${email}`);
+      throw new Error(`Expected exactly one Clerk user for ${requestedEmail}`);
+    }
+    // Only the verified primary address identifies the person, as it does at sign-in, and the
+    // row is looked up and written with Clerk's spelling of it.
+    const clerk = new ClerkService();
+    const email = clerk.getPrimaryEmail(clerkUser);
+    if (
+      !email ||
+      email.toLowerCase() !== requestedEmail.toLowerCase() ||
+      !clerk.hasVerifiedPrimaryEmail(clerkUser)
+    ) {
+      throw new Error(
+        `${requestedEmail} is not that Clerk user's verified primary address`,
+      );
     }
     // Imported rows may carry an older Clerk id, so adopt by email as sign-in provisioning does.
-    const existing = await prisma.user.findFirst({
-      where: { OR: [{ auth_id: clerkUser.id }, { email }] },
-    });
+    const existing =
+      (await prisma.user.findUnique({ where: { auth_id: clerkUser.id } })) ??
+      (await prisma.user.findUnique({ where: { email } }));
+    // A row still owned by another live Clerk account is never handed over.
+    if (
+      existing &&
+      existing.auth_id !== clerkUser.id &&
+      (await clerk.isLiveUser(existing.auth_id))
+    ) {
+      throw new Error(
+        `${email} belongs to another live account; promote that one`,
+      );
+    }
     const user = existing
       ? await prisma.user.update({
           where: { id: existing.id },

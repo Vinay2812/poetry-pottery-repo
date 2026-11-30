@@ -36,7 +36,12 @@ import {
   orderPlacedStudioMail,
   orderStatusMail,
 } from "./orders";
-import { studioVisitCancelledMail } from "./visits";
+import {
+  studioVisitApprovedMail,
+  studioVisitCancelledMail,
+  studioVisitMail,
+  studioVisitRequestedMail,
+} from "./visits";
 import {
   bookingPlacedCustomerMail,
   bookingPlacedStudioMail,
@@ -995,8 +1000,9 @@ describe("studio visit templates", () => {
       name: "Meera",
       phone: "9876543210",
       note: null,
+      approved_at: null,
       cancelled_at: null,
-      user_id: null,
+      user_id: 7,
       created_at: new Date("2026-09-01T00:00:00.000Z"),
       ...overrides,
     };
@@ -1011,9 +1017,65 @@ describe("studio visit templates", () => {
     expect(mail.text).toContain(`Pick another window: ${SITE}/contact`);
   });
 
+  it("tells a turned-down request it was never booked, and a cancelled visit that it was", () => {
+    const declined = studioVisitCancelledMail(visit(), "UTC", null);
+    const cancelled = studioVisitCancelledMail(
+      visit({ approved_at: new Date("2026-09-02T00:00:00.000Z") }),
+      "UTC",
+      null,
+    );
+
+    expect(declined.text).toContain("We can't fit you in on");
+    expect(declined.text).not.toContain("you booked");
+    expect(cancelled.text).toContain("the half hour you booked");
+  });
+
   it("names the reason when the studio gave one", () => {
     const mail = studioVisitCancelledMail(visit(), "UTC", "The kiln is firing");
 
     expect(mail.html).toContain("The kiln is firing");
+  });
+
+  it("tells the visitor a request is not held until the studio confirms it", () => {
+    const mail = studioVisitRequestedMail(visit(), "UTC");
+
+    expect(mail.subject).toMatch(/^Studio visit requested · /);
+    expect(mail.text).toContain("The window is not held yet");
+    expect(mail.text).toContain("Reference: visit_1");
+    expect(mail).toMatchSnapshot();
+  });
+
+  it("confirms the window once the studio approves it", () => {
+    const mail = studioVisitApprovedMail(
+      visit({ approved_at: new Date("2026-09-02T00:00:00.000Z") }),
+      "UTC",
+    );
+
+    expect(mail.subject).toMatch(/^Studio visit confirmed · /);
+    expect(mail.text).toContain("is yours");
+    expect(mail.text).toContain("Reference: visit_1");
+    expect(mail).toMatchSnapshot();
+  });
+
+  it("asks the studio to approve a request in the console", () => {
+    const mail = studioVisitMail(visit({ note: "Bringing my mum" }), "UTC");
+
+    expect(mail.subject).toMatch(/^Studio visit request · /);
+    expect(mail.text).toContain("Approve it in the console");
+    expect(mail.html).toContain(`href="${SITE}/dashboard/visits"`);
+    expect(mail.html).toContain("https://wa.me/919876543210?text=");
+    expect(mail.html).not.toContain("we have you down");
+    expect(mail.html).toContain("Bringing my mum");
+    expect(mail).toMatchSnapshot();
+  });
+
+  it("escapes a visitor's name and note in the studio's copy", () => {
+    const mail = studioVisitMail(
+      visit({ name: "<b>Meera</b>", note: "<script>x</script>" }),
+      "UTC",
+    );
+
+    expect(mail.html).not.toContain("<script>");
+    expect(mail.html).not.toContain("<b>Meera</b>");
   });
 });

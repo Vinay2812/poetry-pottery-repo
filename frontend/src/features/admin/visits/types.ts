@@ -31,9 +31,10 @@ export interface VisitRow {
   name: string;
   phone: string;
   note: string | null;
+  approvedAt: string | null;
   cancelledAt: string | null;
-  customerEmail: string | null;
-  customerId: number | null;
+  customerEmail: string;
+  customerId: number;
 }
 
 export function toVisitRow(row: {
@@ -44,9 +45,10 @@ export function toVisitRow(row: {
     name: string;
     phone: string;
     note: string | null;
+    approved_at: string | null;
     cancelled_at: string | null;
   };
-  customer: { id: number; email: string } | null;
+  customer: { id: number; email: string };
 }): VisitRow {
   return {
     id: row.visit.id,
@@ -55,9 +57,10 @@ export function toVisitRow(row: {
     name: row.visit.name,
     phone: row.visit.phone,
     note: row.visit.note,
+    approvedAt: row.visit.approved_at,
     cancelledAt: row.visit.cancelled_at,
-    customerEmail: row.customer?.email ?? null,
-    customerId: row.customer?.id ?? null,
+    customerEmail: row.customer.email,
+    customerId: row.customer.id,
   };
 }
 
@@ -72,29 +75,34 @@ export function toVisitsFilter(
     from: toDayStartIso(values.from),
     to: toDayEndIso(values.to),
     include_cancelled: values.cancelled === "1" ? true : null,
+    awaiting: values.awaiting === "1" ? true : null,
   };
 }
 
-export type VisitState = "booked" | "past" | "cancelled";
+export type VisitState = "requested" | "approved" | "past" | "cancelled";
 
-/** A window that has already closed is past, whether or not anyone rang the bell. */
+/** A request holds nothing until approved; a window that has closed is past either way. */
 export function toVisitState(
+  approvedAt: string | null,
   cancelledAt: string | null,
   endsAt: string,
   now: Date,
 ): VisitState {
   if (cancelledAt !== null) return "cancelled";
-  return Date.parse(endsAt) <= now.getTime() ? "past" : "booked";
+  if (Date.parse(endsAt) <= now.getTime()) return "past";
+  return approvedAt === null ? "requested" : "approved";
 }
 
 const VISIT_LABEL: Record<VisitState, string> = {
-  booked: "Booked",
+  requested: "Requested",
+  approved: "Approved",
   past: "Past",
   cancelled: "Cancelled",
 };
 
 const VISIT_TONE: Record<VisitState, AdminStatusTone> = {
-  booked: "live",
+  requested: "warn",
+  approved: "live",
   past: "neutral",
   cancelled: "quiet",
 };
@@ -107,9 +115,18 @@ export function visitStatusTone(state: VisitState): AdminStatusTone {
   return VISIT_TONE[state];
 }
 
-/** Only a visit still to come can be called off. */
+/** Only a visit still to come can be called off or turned down. */
 export function canCancelVisit(state: VisitState): boolean {
-  return state === "booked";
+  return state === "approved" || state === "requested";
+}
+
+/** Approving a request is what holds its window, and only before the window begins. */
+export function canApproveVisit(
+  state: VisitState,
+  startsAt: string,
+  now: Date,
+): boolean {
+  return state === "requested" && Date.parse(startsAt) > now.getTime();
 }
 
 /** A visit as the table shows it: the state is read once, against one moment, by the container. */
@@ -117,15 +134,17 @@ export interface VisitTableRow extends VisitRow {
   statusLabel: string;
   statusTone: AdminStatusTone;
   canCancel: boolean;
+  canApprove: boolean;
 }
 
 export function toVisitTableRow(row: VisitRow, now: Date): VisitTableRow {
-  const state = toVisitState(row.cancelledAt, row.endsAt, now);
+  const state = toVisitState(row.approvedAt, row.cancelledAt, row.endsAt, now);
   return {
     ...row,
     statusLabel: visitStatusLabel(state),
     statusTone: visitStatusTone(state),
     canCancel: canCancelVisit(state),
+    canApprove: canApproveVisit(state, row.startsAt, now),
   };
 }
 
@@ -134,13 +153,20 @@ export function describeWindow(startLabel: string, endLabel: string): string {
   return `${startLabel} – ${endLabel}`;
 }
 
-export type VisitPatch = { kind: "cancel"; id: string; at: string };
+export type VisitPatch = {
+  kind: "cancel" | "approve";
+  id: string;
+  at: string;
+};
 
 export function applyVisitPatch(
   rows: VisitRow[],
   patch: VisitPatch,
 ): VisitRow[] {
-  return rows.map((row) =>
-    row.id === patch.id ? { ...row, cancelledAt: patch.at } : row,
-  );
+  return rows.map((row) => {
+    if (row.id !== patch.id) return row;
+    return patch.kind === "cancel"
+      ? { ...row, cancelledAt: patch.at }
+      : { ...row, approvedAt: patch.at };
+  });
 }

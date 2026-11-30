@@ -5,11 +5,12 @@ import { z } from "zod";
 import { assertAcceptedTerms } from "@/common/terms/terms";
 import { clampPage, toPageInfo } from "@/common/pagination/pagination";
 import { env } from "@/config/env";
-import { MailService } from "@/mail/mail.service";
+import { ACKNOWLEDGE_WINDOW_MS, MailService } from "@/mail/mail.service";
 import {
   commissionAcknowledgementMail,
   commissionStudioMail,
 } from "@/mail/templates/commissions";
+import { LockNamespace } from "@/prisma/lock";
 import { PrismaService } from "@/prisma/prisma.service";
 import { UploadsService } from "@/uploads/uploads.service";
 import { rethrowMissing } from "@/features/admin/missing-row";
@@ -200,20 +201,35 @@ export class CommissionsService {
       );
     }
 
-    const request = await this.prisma.withTransaction(async () => {
-      const created = await this.prisma.commissionRequest.create({
-        data: { ...fields, user_id: userId },
-      });
-      // The brief holds its photos now; only the sender's own uploads pass.
-      if (userId !== null) {
-        await this.uploads.claim(
-          userId,
-          UploadPurpose.REFERENCE,
-          fields.reference_image_urls,
-        );
-      }
-      return created;
-    });
+    // The address is typed, not proven, so it gets one acknowledgement a day; the lock makes a
+    // burst from one address agree on which brief is first. The studio still gets every brief.
+    const { request, isFirstInWindow } = await this.prisma.withTransaction(
+      async () => {
+        await this.prisma.lock(LockNamespace.ACKNOWLEDGEMENT, [
+          "commission",
+          fields.email,
+        ]);
+        const earlier = await this.prisma.commissionRequest.findFirst({
+          where: {
+            email: fields.email,
+            created_at: { gte: new Date(Date.now() - ACKNOWLEDGE_WINDOW_MS) },
+          },
+          select: { id: true },
+        });
+        const created = await this.prisma.commissionRequest.create({
+          data: { ...fields, user_id: userId },
+        });
+        // The brief holds its photos now; only the sender's own uploads pass.
+        if (userId !== null) {
+          await this.uploads.claim(
+            userId,
+            UploadPurpose.REFERENCE,
+            fields.reference_image_urls,
+          );
+        }
+        return { request: created, isFirstInWindow: earlier === null };
+      },
+    );
 
     if (env.BUSINESS_EMAIL) {
       await this.mail.enqueue({
@@ -221,10 +237,12 @@ export class CommissionsService {
         ...commissionStudioMail(request),
       });
     }
-    await this.mail.enqueue({
-      to: request.email,
-      ...commissionAcknowledgementMail(request),
-    });
+    if (isFirstInWindow) {
+      await this.mail.enqueue({
+        to: request.email,
+        ...commissionAcknowledgementMail(request),
+      });
+    }
     return request;
   }
 

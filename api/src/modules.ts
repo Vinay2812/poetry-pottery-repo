@@ -87,6 +87,9 @@ export const CustomGraphQLModule =
       // Introspection is gated per-request: open in dev, key-protected in production.
       introspection: true,
       includeStacktraceInErrorResponses: !env.isProduction,
+      // Apollo's recursion cap runs first; documents that pass it still meet the custom rules,
+      // which memoise each fragment so repeated spreads stay linear.
+      maxRecursiveSelections: true,
       validationRules: [
         depthLimitRule(MAX_QUERY_DEPTH),
         rootFieldLimitRule(MAX_ROOT_FIELDS),

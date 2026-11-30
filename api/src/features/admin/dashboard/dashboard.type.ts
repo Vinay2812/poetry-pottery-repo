@@ -143,9 +143,9 @@ export class AdminDashboard {
   @Field(() => Int)
   new_commission_requests!: number;
 
-  // Live windows still ahead of now.
+  // Visit requests still ahead of now that nobody has approved or turned down.
   @Field(() => Int)
-  upcoming_visits!: number;
+  waiting_visits!: number;
 
   @Field(() => [AdminLowStockPiece])
   low_stock!: AdminLowStockPiece[];

@@ -30,7 +30,7 @@ import {
   customerCanCancel,
   isPaidPlace,
   releasesSeats,
-  SEAT_HOLDING,
+  LIVE_STATUSES,
   STATUS_TIMESTAMP,
   takesSeats,
 } from "./registration-status";
@@ -72,7 +72,7 @@ export function aheadRegistrationWhere(
   now: Date,
 ): Prisma.EventRegistrationWhereInput {
   return {
-    status: { in: [...SEAT_HOLDING] },
+    status: { in: [...LIVE_STATUSES] },
     event: { status: { not: EventStatus.COMPLETED }, ends_at: { gte: now } },
   };
 }
@@ -231,6 +231,10 @@ export class EventsService {
 
     const row = await this.prisma
       .withTransaction(async () => {
+        // Queues behind an admin calling the evening off, so the read below sees the cancellation
+        // instead of filing a request after the sweep has already run.
+        await this.prisma
+          .$executeRaw`SELECT id FROM events WHERE id = ${input.event_id} FOR SHARE`;
         const event = await this.prisma.event.findUnique({
           where: { id: input.event_id },
         });
@@ -259,30 +263,12 @@ export class EventsService {
           );
         }
 
-        // Conditional decrement is the overbooking guard: the last seat cannot be taken twice.
-        // The status is part of the condition too, so a guest waiting behind a cancellation
-        // cannot take a seat on an evening that has just been called off.
-        const held = await this.prisma.event.updateMany({
-          where: {
-            id: event.id,
-            status: EventStatus.PUBLISHED,
-            available_seats: { gte: seats },
-          },
-          data: { available_seats: { decrement: seats } },
-        });
-        if (held.count === 0) {
-          const fresh = await this.prisma.event.findUnique({
-            where: { id: event.id },
-            select: { status: true, available_seats: true },
-          });
-          if (!fresh || fresh.status !== EventStatus.PUBLISHED) {
-            throw new BadRequestException(
-              "Registrations for this event have closed",
-            );
-          }
+        // A request takes no seats; the studio's approval does, and is refused once the date is full.
+        // Turning a request away here only saves the guest asking for seats that are already gone.
+        if (event.available_seats < seats) {
           throw new BadRequestException(
-            fresh.available_seats > 0
-              ? `Only ${fresh.available_seats} seats left`
+            event.available_seats > 0
+              ? `Only ${event.available_seats} seats left`
               : "This event is full",
           );
         }
@@ -304,8 +290,7 @@ export class EventsService {
         };
         // A cancelled or rejected row is reused so one person keeps one row per event.
         if (existing) {
-          // Predicated on the status we read: two rebookings of the same row would each have
-          // held seats above, and the loser rolls its hold back with the transaction.
+          // Predicated on the status we read, so two rebookings of the same row cannot both land.
           const rebooked = await this.prisma.eventRegistration.updateMany({
             where: { id: existing.id, status: existing.status },
             data,
@@ -479,16 +464,25 @@ export class EventsService {
           data: { available_seats: { increment: current.seats } },
         });
       } else if (takesSeats(current.status, next)) {
+        // Conditional decrement is the overbooking guard: approvals cannot share the last seat,
+        // and an evening that was called off takes no one.
         const held = await this.prisma.event.updateMany({
           where: {
             id: current.event_id,
+            status: EventStatus.PUBLISHED,
             available_seats: { gte: current.seats },
           },
           data: { available_seats: { decrement: current.seats } },
         });
         if (held.count === 0) {
+          const fresh = await this.prisma.event.findUnique({
+            where: { id: current.event_id },
+            select: { status: true, available_seats: true },
+          });
           throw new BadRequestException(
-            "Not enough seats left to reopen this registration",
+            fresh?.status !== EventStatus.PUBLISHED
+              ? "This event is no longer open, so the request can only be turned down or cancelled"
+              : `Not enough seats left: ${current.seats} asked, ${fresh.available_seats} free`,
           );
         }
       }

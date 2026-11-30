@@ -94,8 +94,9 @@ describe("NewsletterService", () => {
 
     await service.subscribe("maya@example.com", 7);
 
+    // The write re-checks the row is still unowned.
     expect(prismaMock.newsletterSubscriber.updateMany).toHaveBeenCalledWith({
-      where: { email: "maya@example.com" },
+      where: { email: "maya@example.com", user_id: null },
       data: { user_id: 7 },
     });
   });
@@ -107,6 +108,32 @@ describe("NewsletterService", () => {
 
     await service.subscribe("maya@example.com", 7);
 
+    expect(prismaMock.newsletterSubscriber.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { user_id: 7 } }),
+    );
+  });
+
+  it("never relinks a row another account owns by typing its address", async () => {
+    prismaMock.newsletterSubscriber.findUnique.mockResolvedValueOnce(null);
+    prismaMock.newsletterSubscriber.findUniqueOrThrow.mockResolvedValue(
+      subscriber({ user_id: 3 }),
+    );
+
+    await service.subscribe("maya@example.com", 7);
+
+    expect(prismaMock.newsletterSubscriber.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { user_id: 7 } }),
+    );
+  });
+
+  it("keeps a row already linked to the caller as it is", async () => {
+    prismaMock.newsletterSubscriber.findUniqueOrThrow.mockResolvedValue(
+      subscriber({ user_id: 7 }),
+    );
+
+    await service.subscribe("maya@example.com", 7);
+
+    expect(prismaMock.newsletterSubscriber.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.newsletterSubscriber.updateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({ data: { user_id: 7 } }),
     );

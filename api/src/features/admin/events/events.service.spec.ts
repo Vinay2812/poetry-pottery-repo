@@ -391,6 +391,21 @@ describe("AdminEventsService", () => {
       RegistrationStatus.CANCELLED,
       "Kiln repair",
     );
+    // Pending requests hold no seats but are still swept, so no guest waits on a dead evening.
+    expect(prismaMock.eventRegistration.findMany).toHaveBeenCalledWith(
+      containing({
+        where: {
+          event_id: 3,
+          status: {
+            in: [
+              RegistrationStatus.PENDING,
+              RegistrationStatus.APPROVED,
+              RegistrationStatus.CONFIRMED,
+            ],
+          },
+        },
+      }),
+    );
     expect(prismaMock.event.updateMany).toHaveBeenCalledWith({
       where: { id: 3, status: EventStatus.PUBLISHED },
       data: { status: EventStatus.CANCELLED },
@@ -468,6 +483,30 @@ describe("AdminEventsService", () => {
 
     expect(result.items.map((item) => item.next_statuses)).toEqual([
       [RegistrationStatus.REJECTED, RegistrationStatus.CANCELLED],
+    ]);
+  });
+
+  it("offers seat-taking moves only while the evening is open", async () => {
+    const published = {
+      ...registrationRow,
+      event: { ...registrationRow.event, status: EventStatus.PUBLISHED },
+    };
+    prismaMock.eventRegistration.findMany.mockResolvedValue([
+      registrationRow,
+      published,
+    ]);
+    prismaMock.eventRegistration.count.mockResolvedValue(2);
+
+    const result = await service.registrations({});
+
+    expect(result.items.map((item) => item.next_statuses)).toEqual([
+      [RegistrationStatus.REJECTED, RegistrationStatus.CANCELLED],
+      [
+        RegistrationStatus.APPROVED,
+        RegistrationStatus.CONFIRMED,
+        RegistrationStatus.REJECTED,
+        RegistrationStatus.CANCELLED,
+      ],
     ]);
   });
 

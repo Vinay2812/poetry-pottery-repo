@@ -40,6 +40,20 @@ const referenceField = z
   .nullish()
   .transform((value) => value || null);
 
+// The page a visitor was on is only kept when it is a page of the storefront, so the studio's
+// inbox and mail never carry a link to somewhere else.
+export function storefrontPageUrl(
+  value: string | null | undefined,
+): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.origin === new URL(env.FRONTEND_URL).origin ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 const recordSchema = z.object({
   kind: kindField,
   body: bodyField,
@@ -48,7 +62,7 @@ const recordSchema = z.object({
     .trim()
     .max(500, "Page URL must be 500 characters or fewer")
     .nullish()
-    .transform((value) => value || null),
+    .transform((value) => storefrontPageUrl(value)),
   reference: referenceField,
 });
 

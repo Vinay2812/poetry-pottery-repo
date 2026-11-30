@@ -1,11 +1,17 @@
 import { BadRequestException } from "@nestjs/common";
 import { RegistrationStatus } from "@prisma/client";
 
-// Seats stay held for these; leaving them gives the seats back.
+// Seats are taken only once the studio accepts a request; leaving these gives the seats back.
+// A pending request holds nothing, so unanswered requests can never fill a date.
 export const SEAT_HOLDING: readonly RegistrationStatus[] = [
-  RegistrationStatus.PENDING,
   RegistrationStatus.APPROVED,
   RegistrationStatus.CONFIRMED,
+];
+
+// Still in play for the guest and the studio: waiting on an answer, on payment, or settled.
+export const LIVE_STATUSES: readonly RegistrationStatus[] = [
+  RegistrationStatus.PENDING,
+  ...SEAT_HOLDING,
 ];
 
 // Nothing is paid yet: the request is waiting on the studio or on the guest's payment.

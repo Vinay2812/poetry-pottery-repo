@@ -1,7 +1,11 @@
 import { CouponKind, OrderStatus, UploadPurpose } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { CART_CHANGED, orderInclude } from "@/features/orders/orders.service";
+import {
+  CART_CHANGED,
+  MAX_PENDING_ORDERS,
+  orderInclude,
+} from "@/features/orders/orders.service";
 import {
   createHarness,
   type Harness,
@@ -62,33 +66,85 @@ describe("order placement under concurrency", () => {
     );
   }
 
-  it("sells the last piece to exactly one of twenty buyers", async () => {
+  // Every pending order as the console reads it, ready to hand to applyStatus.
+  async function pendingRows() {
+    return harness.prisma.order.findMany({
+      where: { status: OrderStatus.PENDING },
+      include: orderInclude,
+    });
+  }
+
+  it("takes no stock while twenty buyers ask for the last piece", async () => {
     const product = await makeProduct(harness.prisma, { stock: 1 });
     const users = await makeUsers(harness.prisma, RACERS);
     await fillCarts(users, product.id, 1);
 
     const outcome = await placeAll(users);
 
+    expect(outcome.wins).toHaveLength(RACERS);
+    expect(outcome.wins.every((order) => order.status === "PENDING")).toBe(
+      true,
+    );
+    const after = await harness.prisma.product.findUniqueOrThrow({
+      where: { id: product.id },
+    });
+    expect(after.stock).toBe(1);
+    expect(after.sales_count).toBe(0);
+  });
+
+  it("accepts the last piece for exactly one of twenty pending orders", async () => {
+    const product = await makeProduct(harness.prisma, { stock: 1 });
+    const users = await makeUsers(harness.prisma, RACERS);
+    await fillCarts(users, product.id, 1);
+    await placeAll(users);
+    const rows = await pendingRows();
+    expect(rows).toHaveLength(RACERS);
+
+    const outcome = await race(
+      rows.map(
+        (row, index) => () =>
+          harness.orders.applyStatus(
+            row,
+            index % 2 === 0 ? OrderStatus.CONFIRMED : OrderStatus.PAID,
+          ),
+      ),
+    );
+
     expect(outcome.wins).toHaveLength(1);
     expect(outcome.errors).toHaveLength(RACERS - 1);
-    // The losers are told which piece went, not that their cart is empty.
+    // The studio is told which piece ran out and how many are left.
     expect(
-      outcome.errors.filter((message) => !message.includes("Sold out")),
+      outcome.errors.filter(
+        (message) =>
+          !message.startsWith("Not enough stock to accept this order") ||
+          !message.includes("has 0 left, the order needs 1"),
+      ),
     ).toEqual([]);
     const after = await harness.prisma.product.findUniqueOrThrow({
       where: { id: product.id },
     });
     expect(after.stock).toBe(0);
     expect(after.sales_count).toBe(1);
-    expect(await harness.prisma.order.count()).toBe(1);
+    // A refused approval rolls back with its status change, so the rest stay pending.
+    expect(
+      await harness.prisma.order.count({
+        where: { status: OrderStatus.PENDING },
+      }),
+    ).toBe(RACERS - 1);
   });
 
-  it("never splits three in stock across two-piece orders", async () => {
+  it("never splits three in stock across two-piece approvals", async () => {
     const product = await makeProduct(harness.prisma, { stock: 3 });
     const users = await makeUsers(harness.prisma, RACERS);
     await fillCarts(users, product.id, 2);
+    await placeAll(users);
+    const rows = await pendingRows();
 
-    const outcome = await placeAll(users);
+    const outcome = await race(
+      rows.map(
+        (row) => () => harness.orders.applyStatus(row, OrderStatus.CONFIRMED),
+      ),
+    );
 
     expect(outcome.wins).toHaveLength(1);
     const after = await harness.prisma.product.findUniqueOrThrow({
@@ -96,6 +152,70 @@ describe("order placement under concurrency", () => {
     });
     expect(after.stock).toBe(1);
     expect(after.sales_count).toBe(2);
+  });
+
+  it("refuses a buyer's next order once the pending cap is reached", async () => {
+    const product = await makeProduct(harness.prisma, { stock: 10 });
+    const [user] = await makeUsers(harness.prisma, 1);
+    if (!user) throw new Error("no user");
+
+    for (let index = 0; index < MAX_PENDING_ORDERS; index += 1) {
+      await harness.cart.add(user.id, { product_id: product.id, quantity: 1 });
+      await placeAtQuote(harness, user.id, { address_id: user.address_id });
+    }
+    await harness.cart.add(user.id, { product_id: product.id, quantity: 1 });
+
+    await expect(
+      placeAtQuote(harness, user.id, { address_id: user.address_id }),
+    ).rejects.toThrow(
+      `You already have ${MAX_PENDING_ORDERS} orders waiting for the studio`,
+    );
+    expect(await harness.prisma.order.count()).toBe(MAX_PENDING_ORDERS);
+    // The refused cart stays put for when a slot opens up.
+    expect(
+      await harness.prisma.cartItem.count({ where: { user_id: user.id } }),
+    ).toBe(1);
+
+    // Once the studio accepts one, the queue has room again.
+    const [first] = await pendingRows();
+    if (!first) throw new Error("no pending order");
+    await harness.orders.applyStatus(first, OrderStatus.CONFIRMED);
+    await expect(
+      placeAtQuote(harness, user.id, { address_id: user.address_id }),
+    ).resolves.toMatchObject({ status: OrderStatus.PENDING });
+  });
+
+  it("gives back the coupon but no stock when a pending order is cancelled", async () => {
+    const product = await makeProduct(harness.prisma, { stock: 5 });
+    const [user] = await makeUsers(harness.prisma, 1);
+    if (!user) throw new Error("no user");
+    await fillCarts([user], product.id, 2);
+    await harness.prisma.coupon.create({
+      data: { code: "KILN", kind: CouponKind.FIXED, value: 100, max_uses: 1 },
+    });
+    const order = await placeAtQuote(harness, user.id, {
+      address_id: user.address_id,
+      coupon_code: "KILN",
+    });
+    expect(
+      (
+        await harness.prisma.coupon.findUniqueOrThrow({
+          where: { code: "KILN" },
+        })
+      ).uses_count,
+    ).toBe(1);
+
+    await harness.orders.cancel(user.id, order.id, null);
+
+    const coupon = await harness.prisma.coupon.findUniqueOrThrow({
+      where: { code: "KILN" },
+    });
+    expect(coupon.uses_count).toBe(0);
+    const after = await harness.prisma.product.findUniqueOrThrow({
+      where: { id: product.id },
+    });
+    expect(after.stock).toBe(5);
+    expect(after.sales_count).toBe(0);
   });
 
   it("redeems a single-use coupon once", async () => {
@@ -132,6 +252,16 @@ describe("order placement under concurrency", () => {
     const order = await placeAtQuote(harness, user.id, {
       address_id: user.address_id,
     });
+    const [placed] = await pendingRows();
+    if (!placed) throw new Error("no pending order");
+    await harness.orders.applyStatus(placed, OrderStatus.CONFIRMED);
+    expect(
+      (
+        await harness.prisma.product.findUniqueOrThrow({
+          where: { id: product.id },
+        })
+      ).stock,
+    ).toBe(3);
 
     const outcome = await race(
       Array.from(

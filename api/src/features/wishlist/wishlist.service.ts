@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "@/prisma/prisma.service";
 import {
   productListInclude,
+  releasedProductWhere,
   toProduct,
 } from "@/features/products/products.service";
 import type { Product } from "@/features/products/products.type";
@@ -21,9 +22,10 @@ export class WishlistService {
   constructor(private readonly prisma: PrismaService) {}
 
   // A saved piece stays saved once it is archived; the card just stops offering the cart.
+  // A piece whose collection has not opened is not public, so it is left out until it does.
   async list(userId: number): Promise<Product[]> {
     const rows = await this.prisma.wishlistItem.findMany({
-      where: { user_id: userId },
+      where: { user_id: userId, product: releasedProductWhere() },
       include: { product: { include: productListInclude } },
       orderBy: { created_at: "desc" },
     });
@@ -32,7 +34,7 @@ export class WishlistService {
 
   async ids(userId: number): Promise<number[]> {
     const rows = await this.prisma.wishlistItem.findMany({
-      where: { user_id: userId },
+      where: { user_id: userId, product: releasedProductWhere() },
       select: { product_id: true },
     });
     return rows.map((row) => row.product_id);
@@ -44,12 +46,15 @@ export class WishlistService {
     productId: number,
     wishlisted?: boolean,
   ): Promise<WishlistToggleResult> {
-    const product = await this.prisma.product.findUnique({
-      where: { id: productId },
-      select: { id: true },
-    });
-    if (!product) {
-      throw new NotFoundException("Product not found");
+    // Unreleased pieces read as missing, as they do everywhere else; removing one needs no check.
+    if (wishlisted !== false) {
+      const product = await this.prisma.product.findFirst({
+        where: { id: productId, ...releasedProductWhere() },
+        select: { id: true },
+      });
+      if (!product) {
+        throw new NotFoundException("Product not found");
+      }
     }
     const isWishlisted = await this.prisma
       .withTransaction(async () => {
@@ -74,7 +79,7 @@ export class WishlistService {
         throw error;
       });
     const wishlist_count = await this.prisma.wishlistItem.count({
-      where: { user_id: userId },
+      where: { user_id: userId, product: releasedProductWhere() },
     });
     return {
       product_id: productId,

@@ -11,7 +11,7 @@ import { UploadsService } from "@/uploads/uploads.service";
 import { UploadPurpose } from "@/uploads/uploads.type";
 import { CartService } from "@/features/cart/cart.service";
 import { SettingsService } from "@/features/settings/settings.service";
-import { OrdersService } from "./orders.service";
+import { MAX_PENDING_ORDERS, OrdersService } from "./orders.service";
 
 const containing = (value: Record<string, unknown>): unknown =>
   expect.objectContaining(value);
@@ -22,7 +22,7 @@ const prismaMock = {
   $executeRaw: vi.fn().mockResolvedValue(1),
   address: { findFirst: vi.fn() },
   coupon: { findUnique: vi.fn(), updateMany: vi.fn() },
-  product: { update: vi.fn(), updateMany: vi.fn() },
+  product: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   order: {
     create: vi.fn(),
     findMany: vi.fn(),
@@ -146,6 +146,7 @@ describe("OrdersService", () => {
     prismaMock.order.create.mockResolvedValue(orderRow());
     prismaMock.user.findUnique.mockResolvedValue({ email: "maya@example.com" });
     prismaMock.order.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.order.count.mockResolvedValue(0);
     prismaMock.coupon.updateMany.mockResolvedValue({ count: 1 });
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -241,14 +242,19 @@ describe("OrdersService", () => {
   });
 
   describe("place", () => {
-    it("takes each line from the shelf, snapshots the address, clears the cart and emails both sides", async () => {
+    it("takes no stock, snapshots the address, clears the cart and emails both sides", async () => {
       const order = await service.place(1, {
         accepted_terms: true,
         address_id: 5,
         expected_total: 1850,
       });
 
-      expect(shelfMock.take).toHaveBeenCalledWith(containing({ id: 10 }), 2);
+      // A pending order is a request; the studio's acceptance is what takes the pieces.
+      expect(shelfMock.take).not.toHaveBeenCalled();
+      expect(prismaMock.product.updateMany).not.toHaveBeenCalled();
+      expect(prismaMock.order.count).toHaveBeenCalledWith({
+        where: { user_id: 1, status: OrderStatus.PENDING },
+      });
       expect(prismaMock.order.create).toHaveBeenCalledWith(
         containing({
           data: containing({
@@ -313,7 +319,7 @@ describe("OrdersService", () => {
       expect(prismaMock.order.create).not.toHaveBeenCalled();
     });
 
-    it("fails when another buyer took the last piece", async () => {
+    it("places while the shelf would refuse, since pending orders hold nothing", async () => {
       shelfMock.take.mockResolvedValue(false);
 
       await expect(
@@ -322,8 +328,38 @@ describe("OrdersService", () => {
           expected_total: 1850,
           accepted_terms: true,
         }),
-      ).rejects.toThrow("sold out while you were checking out");
+      ).resolves.toMatchObject({ status: OrderStatus.PENDING });
+      expect(shelfMock.take).not.toHaveBeenCalled();
+    });
+
+    it("refuses at the pending cap before redeeming a coupon or creating the order", async () => {
+      prismaMock.order.count.mockResolvedValue(MAX_PENDING_ORDERS);
+
+      await expect(
+        service.place(1, {
+          address_id: 5,
+          expected_total: 1850,
+          accepted_terms: true,
+        }),
+      ).rejects.toThrow(
+        `You already have ${MAX_PENDING_ORDERS} orders waiting for the studio`,
+      );
+      expect(prismaMock.coupon.updateMany).not.toHaveBeenCalled();
       expect(prismaMock.order.create).not.toHaveBeenCalled();
+      expect(cartMock.removeLines).not.toHaveBeenCalled();
+      expect(mailMock.enqueue).not.toHaveBeenCalled();
+    });
+
+    it("still places one below the pending cap", async () => {
+      prismaMock.order.count.mockResolvedValue(MAX_PENDING_ORDERS - 1);
+
+      await expect(
+        service.place(1, {
+          address_id: 5,
+          expected_total: 1850,
+          accepted_terms: true,
+        }),
+      ).resolves.toMatchObject({ total: 1850 });
     });
 
     it("refuses an invalid coupon instead of silently dropping it", async () => {
@@ -419,7 +455,7 @@ describe("OrdersService", () => {
   });
 
   describe("cancel", () => {
-    it("releases stock and stamps the cancellation while pending", async () => {
+    it("releases no stock and stamps the cancellation while pending", async () => {
       prismaMock.order.findFirst.mockResolvedValue(orderRow());
       prismaMock.order.findUniqueOrThrow.mockResolvedValue(
         orderRow({ status: OrderStatus.CANCELLED, cancelled_at: new Date() }),
@@ -427,7 +463,8 @@ describe("OrdersService", () => {
 
       const order = await service.cancel(1, "ORD123", "Changed my mind");
 
-      expect(shelfMock.release).toHaveBeenCalledWith(containing({ id: 10 }), 2);
+      // A pending order never took its pieces, so there is nothing to put back.
+      expect(shelfMock.release).not.toHaveBeenCalled();
       expect(prismaMock.order.updateMany).toHaveBeenCalledWith(
         containing({
           where: { id: "ORD123", status: OrderStatus.PENDING },
@@ -451,6 +488,23 @@ describe("OrdersService", () => {
         "already cancelled",
       );
       expect(prismaMock.order.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("gives back the stock of a confirmed order", async () => {
+      prismaMock.order.findFirst.mockResolvedValue(
+        orderRow({ status: OrderStatus.CONFIRMED, coupon_id: 2 }),
+      );
+      prismaMock.order.findUniqueOrThrow.mockResolvedValue(
+        orderRow({ status: OrderStatus.CANCELLED }),
+      );
+
+      await service.cancel(1, "ORD123", null);
+
+      expect(shelfMock.release).toHaveBeenCalledWith(containing({ id: 10 }), 2);
+      expect(prismaMock.coupon.updateMany).toHaveBeenCalledWith({
+        where: { id: 2, uses_count: { gt: 0 } },
+        data: { uses_count: { decrement: 1 } },
+      });
     });
 
     it("blocks cancellation once paid", async () => {
@@ -485,6 +539,7 @@ describe("OrdersService", () => {
         OrderStatus.PAID,
       );
 
+      expect(shelfMock.take).not.toHaveBeenCalled();
       expect(shelfMock.release).not.toHaveBeenCalled();
       expect(prismaMock.order.updateMany).toHaveBeenCalledWith(
         containing({
@@ -501,12 +556,111 @@ describe("OrdersService", () => {
         orderRow({ status: OrderStatus.CANCELLED }),
       );
 
-      await service.applyStatus(orderRow() as never, OrderStatus.CANCELLED);
+      await service.applyStatus(
+        orderRow({ status: OrderStatus.CONFIRMED }) as never,
+        OrderStatus.CANCELLED,
+      );
 
+      // The pieces are pinned in id order before any stock goes back, as on approval.
+      expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(
+        prismaMock.$executeRaw.mock.invocationCallOrder[0] ?? Infinity,
+      ).toBeLessThan(shelfMock.release.mock.invocationCallOrder[0] ?? 0);
       expect(shelfMock.release).toHaveBeenCalledWith(containing({ id: 10 }), 2);
       expect(mailMock.enqueue).toHaveBeenCalledWith(
         containing({ to: "maya@example.com" }),
       );
+    });
+
+    it.each([OrderStatus.CONFIRMED, OrderStatus.PAID])(
+      "takes every line off the shelf when a pending order moves to %s",
+      async (next) => {
+        prismaMock.order.findUniqueOrThrow.mockResolvedValue(
+          orderRow({ status: next }),
+        );
+        const [line] = orderRow().items;
+        if (!line) throw new Error("no line");
+        const row = orderRow({
+          items: [
+            line,
+            {
+              ...line,
+              id: 2,
+              product_id: 7,
+              product_name: "Moss bowl",
+              quantity: 1,
+              product: { ...line.product, id: 7 },
+            },
+          ],
+        });
+
+        await service.applyStatus(row as never, next);
+
+        // Products are pinned before the decrement so two approvals cannot deadlock or oversell.
+        expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+        expect(shelfMock.take).toHaveBeenCalledTimes(2);
+        expect(shelfMock.take).toHaveBeenCalledWith(containing({ id: 10 }), 2);
+        expect(shelfMock.take).toHaveBeenCalledWith(containing({ id: 7 }), 1);
+        expect(shelfMock.release).not.toHaveBeenCalled();
+        expect(prismaMock.coupon.updateMany).not.toHaveBeenCalled();
+      },
+    );
+
+    it("refuses an approval that would oversell and names what is left", async () => {
+      shelfMock.take.mockResolvedValue(false);
+      prismaMock.product.findUnique.mockResolvedValue({ stock: 1 });
+
+      await expect(
+        service.applyStatus(orderRow() as never, OrderStatus.CONFIRMED),
+      ).rejects.toThrow(
+        "Not enough stock to accept this order: Slate Morning Mug has 1 left, the order needs 2",
+      );
+      expect(prismaMock.order.findUniqueOrThrow).not.toHaveBeenCalled();
+      expect(mailMock.enqueue).not.toHaveBeenCalled();
+    });
+
+    it("refuses an oversell when the piece has gone entirely", async () => {
+      shelfMock.take.mockResolvedValue(false);
+      prismaMock.product.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.applyStatus(orderRow() as never, OrderStatus.PAID),
+      ).rejects.toThrow("Slate Morning Mug has 0 left");
+    });
+
+    it("gives back the coupon but takes and releases no stock when a pending order is cancelled", async () => {
+      prismaMock.order.findUniqueOrThrow.mockResolvedValue(
+        orderRow({ status: OrderStatus.CANCELLED }),
+      );
+
+      await service.applyStatus(
+        orderRow({ coupon_id: 2 }) as never,
+        OrderStatus.CANCELLED,
+      );
+
+      expect(prismaMock.$executeRaw).not.toHaveBeenCalled();
+      expect(shelfMock.take).not.toHaveBeenCalled();
+      expect(shelfMock.release).not.toHaveBeenCalled();
+      expect(prismaMock.coupon.updateMany).toHaveBeenCalledWith({
+        where: { id: 2, uses_count: { gt: 0 } },
+        data: { uses_count: { decrement: 1 } },
+      });
+    });
+
+    it("gives back stock and the coupon when a paid order is refunded", async () => {
+      prismaMock.order.findUniqueOrThrow.mockResolvedValue(
+        orderRow({ status: OrderStatus.REFUNDED }),
+      );
+
+      await service.applyStatus(
+        orderRow({ status: OrderStatus.PAID, coupon_id: 2 }) as never,
+        OrderStatus.REFUNDED,
+      );
+
+      expect(shelfMock.take).not.toHaveBeenCalled();
+      expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(shelfMock.release).toHaveBeenCalledWith(containing({ id: 10 }), 2);
+      expect(prismaMock.coupon.updateMany).toHaveBeenCalledTimes(1);
     });
 
     it("refuses when another transition won the race", async () => {
@@ -516,6 +670,7 @@ describe("OrdersService", () => {
         service.applyStatus(orderRow() as never, OrderStatus.CANCELLED),
       ).rejects.toThrow("just updated");
       expect(shelfMock.release).not.toHaveBeenCalled();
+      expect(shelfMock.take).not.toHaveBeenCalled();
     });
   });
 

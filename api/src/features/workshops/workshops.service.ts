@@ -28,12 +28,15 @@ import {
   canTransition,
   customerCanCancel,
   isPaidPlace,
+  LIVE_STATUSES,
   SEAT_HOLDING,
   STATUS_TIMESTAMP,
+  takesSeats,
 } from "@/features/events/registration-status";
 import {
   addDays,
   buildAvailability,
+  checkCapacity,
   checkSlots,
   type Occupant,
   slotBounds,
@@ -69,11 +72,22 @@ type BookingRow = Prisma.WorkshopBookingGetPayload<{
   include: typeof bookingInclude;
 }>;
 
-// Ahead means the wheel is still held and the last hour has not ended. The shop's Upcoming
+// Sessions waiting on the studio per guest; each one mails the studio, so the queue stays short.
+export const MAX_PENDING_BOOKINGS = 3;
+
+// Waiting on the studio means a request whose session has not begun; the dashboard, the studio's
+// queue and the per-guest cap all count the same.
+export function waitingBookingWhere(
+  now: Date,
+): Prisma.WorkshopBookingWhereInput {
+  return { status: RegistrationStatus.PENDING, starts_at: { gte: now } };
+}
+
+// Ahead means the booking is still live and the last hour has not ended. The shop's Upcoming
 // group (toBookingGroup) mirrors this rule, and each side's tests check its own copy row by row.
 // It reads the booking's ends_at as its last slot's end, which slotBounds guarantees.
 export function aheadBookingWhere(now: Date): Prisma.WorkshopBookingWhereInput {
-  return { status: { in: [...SEAT_HOLDING] }, ends_at: { gt: now } };
+  return { status: { in: [...LIVE_STATUSES] }, ends_at: { gt: now } };
 }
 
 export function toConfig(row: ConfigRow): WorkshopConfig {
@@ -194,7 +208,15 @@ export class WorkshopsService {
         hours: input.hours,
         participants: Math.trunc(input.participants),
       };
-      await this.assertSlots(config, request, null);
+      await this.assertSlots(config, request);
+      const pending = await this.prisma.workshopBooking.count({
+        where: { user_id: userId, ...waitingBookingWhere(new Date()) },
+      });
+      if (pending >= MAX_PENDING_BOOKINGS) {
+        throw new BadRequestException(
+          `You already have ${pending} sessions waiting for the studio. Wait for one to be accepted or cancel one first.`,
+        );
+      }
       const bounds = slotBounds(request.slot_starts, config.slot_minutes);
       const subtotal = tier.price_per_person * request.participants;
       return this.prisma.workshopBooking.create({
@@ -329,20 +351,11 @@ export class WorkshopsService {
       );
     }
     return this.prisma.withTransaction(async () => {
-      if (
-        !SEAT_HOLDING.includes(current.status) &&
-        SEAT_HOLDING.includes(next)
-      ) {
+      if (takesSeats(current.status, next)) {
+        // Approval is when the wheels are taken, so it is checked against every booking already
+        // accepted, under the same lock that serialises the studio's other approvals.
         await this.lock(current.config_id);
-        await this.assertSlots(
-          current.config,
-          {
-            slot_starts: current.slots.map((slot) => slot.starts_at),
-            hours: current.hours,
-            participants: current.participants,
-          },
-          current.id,
-        );
+        await this.assertCapacity(current);
       }
       const stamp = STATUS_TIMESTAMP[next];
       const closing =
@@ -437,7 +450,6 @@ export class WorkshopsService {
   private async assertSlots(
     config: ConfigRow,
     request: SlotRequest,
-    excludeBookingId: string | null,
   ): Promise<void> {
     if (request.slot_starts.length === 0) {
       throw new BadRequestException("Pick at least one hour");
@@ -455,11 +467,33 @@ export class WorkshopsService {
           ends_at: { gt: rangeStart },
         },
       }),
-      this.activeBookings(config.id, rangeStart, rangeEnd, excludeBookingId),
+      this.activeBookings(config.id, rangeStart, rangeEnd),
     ]);
     const check = checkSlots(request, config, new Date(), blackouts, occupants);
     if (!check.ok) {
       throw new BadRequestException(check.reason);
+    }
+  }
+
+  private async assertCapacity(current: BookingRow): Promise<void> {
+    // Slots come ordered by start, and the request itself is pending so it is no occupant.
+    const occupants = await this.activeBookings(
+      current.config_id,
+      current.starts_at,
+      current.ends_at,
+    );
+    const check = checkCapacity(
+      {
+        slot_starts: current.slots.map((slot) => slot.starts_at),
+        participants: current.participants,
+      },
+      current.config,
+      occupants,
+    );
+    if (!check.ok) {
+      throw new BadRequestException(
+        `Can't accept this booking: ${check.reason.toLowerCase()}`,
+      );
     }
   }
 
@@ -468,7 +502,6 @@ export class WorkshopsService {
     configId: number,
     from: Date,
     to: Date,
-    excludeBookingId: string | null = null,
   ): Promise<Occupant[]> {
     const rows = await this.prisma.workshopBookingSlot.findMany({
       where: {
@@ -477,7 +510,6 @@ export class WorkshopsService {
         booking: {
           config_id: configId,
           status: { in: [...SEAT_HOLDING] },
-          ...(excludeBookingId ? { id: { not: excludeBookingId } } : {}),
         },
       },
       select: {

@@ -25,6 +25,13 @@ export class AdminVisitsResolver {
     return this.visits.list(filter ?? {});
   }
 
+  // Approving is what holds the window; two requests for one window cannot both be approved.
+  @AdminRequired()
+  @Mutation(() => StudioVisit)
+  approveStudioVisit(@Args("id") id: string): Promise<StudioVisit> {
+    return this.visits.approve(id);
+  }
+
   @AdminRequired()
   @Mutation(() => StudioVisit)
   cancelStudioVisit(

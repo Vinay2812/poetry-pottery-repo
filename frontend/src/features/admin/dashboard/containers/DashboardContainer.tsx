@@ -218,7 +218,7 @@ export function DashboardContainer() {
         pendingBookings={formatCount(dashboard.pending_bookings)}
         unreadMessages={formatCount(dashboard.unread_messages)}
         newCommissions={formatCount(dashboard.new_commission_requests)}
-        upcomingVisits={formatCount(dashboard.upcoming_visits)}
+        waitingVisits={formatCount(dashboard.waiting_visits)}
       />
       <DashboardSection
         title="Today at the studio"

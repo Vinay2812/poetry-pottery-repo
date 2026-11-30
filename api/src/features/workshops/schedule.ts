@@ -409,6 +409,16 @@ export function checkSlots(
           : `Keep every hour within ${config.slot_span_days} days of the first`,
     };
   }
+  return checkCapacity(request, config, occupants);
+}
+
+// Whether every hour still has room for the party. The studio's approval runs this alone, since
+// the calendar rules were checked when the request came in and lead time may since have passed.
+export function checkCapacity(
+  request: Pick<SlotRequest, "slot_starts" | "participants">,
+  config: Pick<ScheduleConfig, "slot_minutes" | "capacity_per_slot">,
+  occupants: Occupant[],
+): SessionCheck {
   for (const starts_at of request.slot_starts) {
     const slot = {
       starts_at,

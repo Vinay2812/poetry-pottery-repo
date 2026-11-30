@@ -46,8 +46,8 @@ export interface RequestStages {
 }
 
 // Wheel sessions and event seats walk the same steps; only what is held and what is confirmed differ.
-// A pending request already holds it, so for a paid one the step after is about payment;
-// a free one skips payment and the studio confirms it straight away.
+// A pending request holds nothing; the studio's approval takes the place, so for a paid one the
+// step after is about payment, and a free one is confirmed straight away.
 export function toRequestStages(
   heldLine: string,
   thing: string,
@@ -63,7 +63,7 @@ export function toRequestStages(
       {
         key: RegistrationStatus.Approved,
         label: "Approved",
-        description: "Payment details are on WhatsApp.",
+        description: `Your ${thing} is held. Payment details are on WhatsApp.`,
         upcoming:
           "We look over each request, then approve it and share payment details on WhatsApp.",
       },

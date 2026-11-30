@@ -241,4 +241,35 @@ describe("ClerkService", () => {
       publicMetadata: { dbUserId: 12, role: UserRole.USER },
     });
   });
+
+  describe("isLiveUser", () => {
+    it("counts an account Clerk returns as live", async () => {
+      getUser.mockResolvedValue(makeClerkUser());
+
+      await expect(service.isLiveUser("user_1")).resolves.toBe(true);
+      expect(getUser).toHaveBeenCalledWith("user_1");
+    });
+
+    it("counts an account Clerk answers 404 for as gone", async () => {
+      getUser.mockRejectedValue(
+        Object.assign(new Error("Not Found"), { status: 404 }),
+      );
+
+      await expect(service.isLiveUser("user_gone")).resolves.toBe(false);
+    });
+
+    it("throws when Clerk fails any other way, so nothing changes hands on a guess", async () => {
+      getUser.mockRejectedValue(
+        Object.assign(new Error("Too Many Requests"), { status: 429 }),
+      );
+      await expect(service.isLiveUser("user_1")).rejects.toThrow(
+        "Too Many Requests",
+      );
+
+      getUser.mockRejectedValue(new Error("socket hang up"));
+      await expect(service.isLiveUser("user_1")).rejects.toThrow(
+        "socket hang up",
+      );
+    });
+  });
 });

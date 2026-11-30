@@ -13,6 +13,7 @@ import {
   availableProductWhere,
   isProductArchived,
   ProductsService,
+  releasedCollectionWhere,
   releasedProductWhere,
 } from "./products.service";
 import { ProductSort } from "./products.type";
@@ -233,6 +234,7 @@ describe("ProductsService", () => {
     expect(prismaMock.product.groupBy).toHaveBeenCalledTimes(1);
     expect(prismaMock.product.groupBy).toHaveBeenCalledWith({
       by: ["material"],
+      where: releasedProductWhere(NOW),
       orderBy: { material: "asc" },
     });
     expect(prismaMock.product.aggregate).not.toHaveBeenCalled();
@@ -339,7 +341,7 @@ describe("ProductsService", () => {
   });
 
   it("keeps made-to-order pieces out of related pieces", async () => {
-    prismaMock.product.findUnique.mockResolvedValue({
+    prismaMock.product.findFirst.mockResolvedValue({
       id: 1,
       categories: [{ id: 4 }],
     });
@@ -351,7 +353,17 @@ describe("ProductsService", () => {
     expect(args).toMatchObject({ where: { is_customizable: false }, take: 4 });
   });
 
-  it("lists every category and collection, even empty ones", async () => {
+  it("offers no neighbours for a piece whose collection has not opened", async () => {
+    prismaMock.product.findFirst.mockResolvedValue(null);
+
+    await expect(service.related("p-early", 4)).resolves.toEqual([]);
+    expect(prismaMock.product.findFirst).toHaveBeenCalledWith(
+      containing({ where: { slug: "p-early", ...releasedProductWhere(NOW) } }),
+    );
+    expect(prismaMock.product.findMany).not.toHaveBeenCalled();
+  });
+
+  it("lists every category and every opened collection, even empty ones", async () => {
     prismaMock.product.findMany.mockResolvedValue([]);
 
     await service.list({ archive: true, category_slugs: ["mugs"] });
@@ -361,7 +373,11 @@ describe("ProductsService", () => {
     const collectionArgs: unknown =
       prismaMock.collection.findMany.mock.calls[0]?.[0];
     expect(categoryArgs).not.toHaveProperty("where");
-    expect(collectionArgs).not.toHaveProperty("where");
+    // A collection that has not opened is no filter option until it does.
+    expect(collectionArgs).toHaveProperty(
+      "where",
+      releasedCollectionWhere(NOW),
+    );
   });
 
   it("narrows by glaze and counts every glaze without narrowing by itself", async () => {
@@ -593,6 +609,19 @@ describe("ProductsService", () => {
     );
   });
 
+  it("hides a collection that has not opened yet", async () => {
+    prismaMock.collection.findFirst.mockResolvedValue(null);
+
+    await expect(service.collectionBySlug("winter-2026")).rejects.toThrow(
+      "Collection not found",
+    );
+    expect(prismaMock.collection.findFirst).toHaveBeenCalledWith(
+      containing({
+        where: { slug: "winter-2026", ...releasedCollectionWhere(NOW) },
+      }),
+    );
+  });
+
   it("drops empty collections from the strip in both views", async () => {
     prismaMock.collection.findMany.mockResolvedValue([
       { id: 1, slug: "spring-2025", name: "Spring", _count: { products: 2 } },
@@ -638,6 +667,19 @@ describe("archive predicate", () => {
             OR: [{ starts_at: null }, { starts_at: { lte: NOW } }],
           },
         },
+      ],
+    });
+  });
+
+  it("opens a collection with no start date, or once its start has passed", () => {
+    expect(releasedCollectionWhere(NOW)).toEqual({
+      OR: [{ starts_at: null }, { starts_at: { lte: NOW } }],
+    });
+    // The piece filter and the collection page share one rule.
+    expect(releasedProductWhere(NOW)).toEqual({
+      OR: [
+        { collection_id: null },
+        { collection: releasedCollectionWhere(NOW) },
       ],
     });
   });

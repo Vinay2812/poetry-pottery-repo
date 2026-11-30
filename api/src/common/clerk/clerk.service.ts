@@ -3,6 +3,15 @@ import { Injectable } from "@nestjs/common";
 
 import { SessionClaims } from "./clerk.type";
 
+function isNotFound(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
+    error.status === 404
+  );
+}
+
 // Typed wrapper around the Clerk SDK so the rest of the app never touches it directly.
 @Injectable()
 export class ClerkService {
@@ -41,6 +50,18 @@ export class ClerkService {
   async getUser(authId: string): Promise<ClerkUser> {
     const user = await clerkClient.users.getUser(authId);
     return user;
+  }
+
+  // False only when Clerk says the user is gone; any other failure is thrown, so a check that
+  // could not be made never lets an account change hands.
+  async isLiveUser(authId: string): Promise<boolean> {
+    try {
+      await clerkClient.users.getUser(authId);
+      return true;
+    } catch (error) {
+      if (isNotFound(error)) return false;
+      throw error;
+    }
   }
 
   async updatePublicMetadata(

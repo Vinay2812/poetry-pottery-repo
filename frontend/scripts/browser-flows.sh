@@ -613,13 +613,21 @@ flow_visit() {
     return
   }
   settle 1200
-  expect_text "You are coming by" "the form repeats the window picked"
+  expect_text "You are asking to come by" "the form repeats the window picked"
   act "give a name" fill "#visit-name" "Flow Check"
   ab fill "#visit-phone" "9876543210" >/dev/null 2>&1
-  act "book the visit" find role button click --name "Book the visit"
+  act "request the visit" find role button click --name "Request the visit"
   settle 4000
-  expect_text "Come to the gate and ring the bell" "the studio confirms the visit"
-  shot "visit-booked"
+  # One live request per account, so a rerun with the same account meets that rule instead.
+  if ab read 2>/dev/null | grep -qiF "You already have a studio visit requested"; then
+    pass "the one-live-request rule turns a second request away"
+    shot "visit-already-requested"
+    end_flow
+    return
+  fi
+  # A signed-in request holds nothing until the studio approves it, and the line says so.
+  expect_text "The window is yours once the studio approves it" "the studio has the request"
+  shot "visit-requested"
   end_flow
 }
 

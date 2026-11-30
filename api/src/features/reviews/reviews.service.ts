@@ -17,6 +17,7 @@ import { clampPage, toPageInfo } from "@/common/pagination/pagination";
 import { PrismaService } from "@/prisma/prisma.service";
 import type { UploadTarget } from "@/storage/storage.service";
 import { UploadsService } from "@/uploads/uploads.service";
+import { releasedProductWhere } from "@/features/products/products.service";
 import type {
   RatingSummary,
   Review,
@@ -111,7 +112,16 @@ export class ReviewsService {
   ): Promise<ReviewsResult> {
     const bounds = clampPage(page, limit, 20);
     // Hidden reviews leave the storefront entirely, counts and summary included.
-    const where: Prisma.ReviewWhereInput = { ...subject, is_hidden: false };
+    // A piece that has not been released or a draft event shows no reviews, like it shows no page.
+    const visible: Prisma.ReviewWhereInput =
+      "product_id" in subject
+        ? { product: releasedProductWhere() }
+        : { event: { status: { not: EventStatus.DRAFT } } };
+    const where: Prisma.ReviewWhereInput = {
+      ...subject,
+      ...visible,
+      is_hidden: false,
+    };
     // One grouped count instead of reading every rating row for the summary.
     const [rows, buckets] = await Promise.all([
       this.prisma.review.findMany({
@@ -148,7 +158,7 @@ export class ReviewsService {
         body: { not: null },
         is_hidden: false,
         OR: [
-          { product: { is_active: true } },
+          { product: { is_active: true, ...releasedProductWhere() } },
           {
             event: {
               status: { in: [EventStatus.PUBLISHED, EventStatus.COMPLETED] },

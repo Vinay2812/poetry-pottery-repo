@@ -4,6 +4,8 @@ export enum LockNamespace {
   USER_PROVISION = 2,
   ROLE_CHANGE = 3,
   CART_LINE = 4,
+  VISIT_REQUEST = 5,
+  ACKNOWLEDGEMENT = 6,
 }
 
 export type LockKey = number | string | readonly (number | string)[];

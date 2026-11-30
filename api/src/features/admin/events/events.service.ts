@@ -18,8 +18,9 @@ import { canTransition as canEventTransition } from "@/features/events/event-sta
 import {
   assertNotLateAdmission,
   assertNotPaymentStepForFreeSeat,
+  LIVE_STATUSES,
   nextAdminStatuses,
-  SEAT_HOLDING,
+  takesSeats,
 } from "@/features/events/registration-status";
 import type { Event } from "@/features/events/events.type";
 import { SearchService } from "@/features/search/search.service";
@@ -57,11 +58,16 @@ export function toAdminRegistration(
   return {
     registration: toRegistration(row, now),
     customer: toUserRef(row.user),
+    // Approval takes seats, which only an open evening has to give.
     next_statuses: nextAdminStatuses(
       row.status,
       row.total,
       row.event.starts_at,
       now,
+    ).filter(
+      (to) =>
+        row.event.status === EventStatus.PUBLISHED ||
+        !takesSeats(row.status, to),
     ),
   };
 }
@@ -327,7 +333,7 @@ export class AdminEventsService {
         );
       }
       const live = await this.prisma.eventRegistration.findMany({
-        where: { event_id: id, status: { in: [...SEAT_HOLDING] } },
+        where: { event_id: id, status: { in: [...LIVE_STATUSES] } },
         include: adminRegistrationInclude,
       });
       // Each transition mails its guest; the mail waits for this commit, so a rolled back sweep mails nobody.

@@ -357,7 +357,7 @@ export function toWhatsAppSessionMessage(input: WhatsAppSessionInput): string {
 }
 
 const SESSION_STAGES = toRequestStages(
-  "We have your request and are holding the wheel for you.",
+  "We have your request. The wheel is yours once the studio approves it.",
   "session",
 );
 

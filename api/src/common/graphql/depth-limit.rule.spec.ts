@@ -39,4 +39,26 @@ describe("depthLimitRule", () => {
   it("leaves introspection alone", () => {
     expect(errorsFor(getIntrospectionQuery(), 3)).toEqual([]);
   });
+
+  it("walks a fragment spread many times only once", () => {
+    // Each fragment spreads the next twice: unmemoised, this is 2^30 walks.
+    const fragments = Array.from(
+      { length: 30 },
+      (_, i) => `fragment F${i} on Query { ...F${i + 1} ...F${i + 1} }`,
+    ).join("\n");
+    const query = `query { ...F0 }\n${fragments}\nfragment F30 on Query { __typename }`;
+    const started = performance.now();
+    expect(errorsFor(query, 3)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it("still counts depth through a fragment spread in several places", () => {
+    const query = `
+      query { glazes { ...G } a: glazes { pieces { glaze { ...G } } } }
+      fragment G on Glaze { pieces { id } }
+    `;
+    expect(errorsFor(query, 3)).toEqual([
+      "Query is nested 5 levels deep; the limit is 3",
+    ]);
+  });
 });

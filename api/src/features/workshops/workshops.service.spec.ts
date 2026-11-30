@@ -8,6 +8,7 @@ import { PrismaService } from "@/prisma/prisma.service";
 import { addDays, fromWallClock } from "./schedule";
 import {
   aheadBookingWhere,
+  MAX_PENDING_BOOKINGS,
   PAID_SESSION_FINAL,
   WorkshopsService,
 } from "./workshops.service";
@@ -162,6 +163,7 @@ describe("WorkshopsService", () => {
     prismaMock.workshopBooking.create.mockResolvedValue(bookingRow());
     prismaMock.workshopBooking.update.mockResolvedValue(bookingRow());
     prismaMock.workshopBooking.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.workshopBooking.count.mockResolvedValue(0);
     prismaMock.user.findUnique.mockResolvedValue({
       email: "maya@example.com",
       name: "Maya",
@@ -222,6 +224,214 @@ describe("WorkshopsService", () => {
     expect(mailMock.enqueue).toHaveBeenCalledTimes(2);
     expect(booking.slots).toHaveLength(2);
     expect(booking.can_cancel).toBe(true);
+  });
+
+  it("counts only accepted bookings toward the wheels, so pending requests hold none", async () => {
+    const first = fromWallClock(nextSunday(), 14 * 60, config.timezone);
+
+    await service.book(1, {
+      accepted_terms: true,
+      config_slug: "open-studio",
+      slot_starts: [first],
+      hours: 1,
+      participants: 6,
+    });
+
+    expect(prismaMock.workshopBookingSlot.findMany).toHaveBeenCalledWith(
+      containing({
+        where: containing({
+          booking: containing({
+            status: {
+              in: [RegistrationStatus.APPROVED, RegistrationStatus.CONFIRMED],
+            },
+          }),
+        }),
+      }),
+    );
+    expect(prismaMock.workshopBooking.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a request once the guest has the most sessions waiting on the studio", async () => {
+    prismaMock.workshopBooking.count.mockResolvedValue(MAX_PENDING_BOOKINGS);
+
+    await expect(
+      service.book(1, {
+        accepted_terms: true,
+        config_slug: "open-studio",
+        slot_starts: [fromWallClock(nextSunday(), 14 * 60, config.timezone)],
+        hours: 1,
+        participants: 1,
+      }),
+    ).rejects.toThrow(
+      `You already have ${MAX_PENDING_BOOKINGS} sessions waiting for the studio`,
+    );
+    // Only requests still ahead count, so last month's unanswered ones never lock a guest out.
+    expect(prismaMock.workshopBooking.count).toHaveBeenCalledWith({
+      where: {
+        user_id: 1,
+        status: RegistrationStatus.PENDING,
+        starts_at: { gte: expect.any(Date) as Date },
+      },
+    });
+    expect(prismaMock.workshopBooking.create).not.toHaveBeenCalled();
+    expect(mailMock.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("still takes a request one below the pending cap", async () => {
+    prismaMock.workshopBooking.count.mockResolvedValue(
+      MAX_PENDING_BOOKINGS - 1,
+    );
+
+    await service.book(1, {
+      accepted_terms: true,
+      config_slug: "open-studio",
+      slot_starts: [fromWallClock(nextSunday(), 14 * 60, config.timezone)],
+      hours: 1,
+      participants: 1,
+    });
+
+    expect(prismaMock.workshopBooking.create).toHaveBeenCalledTimes(1);
+  });
+
+  describe("applyStatus", () => {
+    beforeEach(() => {
+      prismaMock.workshopBooking.findUniqueOrThrow.mockResolvedValue(
+        bookingRow({ status: RegistrationStatus.APPROVED }),
+      );
+    });
+
+    it.each([RegistrationStatus.APPROVED, RegistrationStatus.CONFIRMED])(
+      "checks the wheels under the studio lock when a request moves to %s",
+      async (next) => {
+        await service.applyStatus(bookingRow() as never, next, null, "ADMIN");
+
+        expect(prismaMock.lock).toHaveBeenCalledWith(
+          LockNamespace.WORKSHOP_CONFIG,
+          1,
+        );
+        // Measured against accepted bookings only; the pending request itself is not one.
+        expect(prismaMock.workshopBookingSlot.findMany).toHaveBeenCalledWith(
+          containing({
+            where: containing({
+              booking: {
+                config_id: 1,
+                status: {
+                  in: [
+                    RegistrationStatus.APPROVED,
+                    RegistrationStatus.CONFIRMED,
+                  ],
+                },
+              },
+            }),
+          }),
+        );
+        expect(
+          prismaMock.lock.mock.invocationCallOrder[0] ?? Infinity,
+        ).toBeLessThan(
+          prismaMock.workshopBooking.updateMany.mock.invocationCallOrder[0] ??
+            0,
+        );
+        expect(prismaMock.workshopBooking.updateMany).toHaveBeenCalledWith(
+          containing({
+            where: { id: "WS-1", status: RegistrationStatus.PENDING },
+            data: containing({ status: next }),
+          }),
+        );
+      },
+    );
+
+    it("refuses an approval when another accepted booking fills one of its hours", async () => {
+      const row = bookingRow();
+      const second = row.slots[1]!;
+      prismaMock.workshopBookingSlot.findMany.mockResolvedValue([
+        {
+          starts_at: second.starts_at,
+          ends_at: second.ends_at,
+          booking: { participants: 5 },
+        },
+      ]);
+
+      await expect(
+        service.applyStatus(
+          row as never,
+          RegistrationStatus.APPROVED,
+          null,
+          "ADMIN",
+        ),
+      ).rejects.toThrow(
+        "Can't accept this booking: not enough wheels free for one of those hours",
+      );
+      expect(prismaMock.workshopBooking.updateMany).not.toHaveBeenCalled();
+      expect(mailMock.enqueue).not.toHaveBeenCalled();
+    });
+
+    it("accepts a request whose hours are already inside the lead time or on a closed day", async () => {
+      // An hour from now is inside the booking lead time, and a Monday is a closed weekday.
+      const soon = new Date(Date.now() + 3_600_000);
+      soon.setUTCMinutes(0, 0, 0);
+      const row = bookingRow({
+        starts_at: soon,
+        ends_at: new Date(soon.getTime() + 3_600_000),
+        hours: 1,
+        slots: [
+          { starts_at: soon, ends_at: new Date(soon.getTime() + 3_600_000) },
+        ],
+      });
+
+      await expect(
+        service.applyStatus(
+          row as never,
+          RegistrationStatus.CONFIRMED,
+          null,
+          "ADMIN",
+        ),
+      ).resolves.toBeDefined();
+      // Capacity is the only rule re-checked; the calendar was checked when the request came in.
+      expect(prismaMock.workshopBlackout.findMany).not.toHaveBeenCalled();
+      expect(prismaMock.workshopBooking.updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes no lock and checks no wheels when an accepted booking is confirmed", async () => {
+      await service.applyStatus(
+        bookingRow({ status: RegistrationStatus.APPROVED }) as never,
+        RegistrationStatus.CONFIRMED,
+        null,
+        "ADMIN",
+      );
+
+      expect(prismaMock.lock).not.toHaveBeenCalled();
+      expect(prismaMock.workshopBookingSlot.findMany).not.toHaveBeenCalled();
+    });
+
+    it("turns a request down without checking the wheels", async () => {
+      prismaMock.workshopBooking.findUniqueOrThrow.mockResolvedValue(
+        bookingRow({ status: RegistrationStatus.REJECTED }),
+      );
+      prismaMock.workshopBookingSlot.findMany.mockResolvedValue([
+        {
+          starts_at: bookingRow().slots[0]!.starts_at,
+          ends_at: bookingRow().slots[0]!.ends_at,
+          booking: { participants: 6 },
+        },
+      ]);
+
+      await service.applyStatus(
+        bookingRow() as never,
+        RegistrationStatus.REJECTED,
+        "Full",
+        "ADMIN",
+      );
+
+      expect(prismaMock.lock).not.toHaveBeenCalled();
+      expect(prismaMock.workshopBooking.updateMany).toHaveBeenCalledWith(
+        containing({
+          data: containing({
+            status: RegistrationStatus.REJECTED,
+            cancel_reason: "Full",
+          }),
+        }),
+      );
+    });
   });
 
   it("refuses a booking without the terms ticked", async () => {

@@ -13,7 +13,7 @@ import {
   isPastEvent,
   PAID_SEAT_FINAL,
 } from "./events.service";
-import { SEAT_HOLDING } from "./registration-status";
+import { LIVE_STATUSES } from "./registration-status";
 import { EventWhen } from "./events.type";
 
 const containing = (value: Record<string, unknown>): unknown =>
@@ -21,6 +21,7 @@ const containing = (value: Record<string, unknown>): unknown =>
 
 const prismaMock = {
   withTransaction: vi.fn((fn: () => Promise<unknown>) => fn()),
+  $executeRaw: vi.fn().mockResolvedValue(1),
   afterCommit: vi.fn((fn: () => Promise<void> | void) => Promise.resolve(fn())),
   event: {
     findMany: vi.fn(),
@@ -199,10 +200,10 @@ describe("aheadRegistrationWhere", () => {
   );
 
   it.each(rows)(
-    "agrees with isPastEvent and SEAT_HOLDING for $label",
+    "agrees with isPastEvent and LIVE_STATUSES for $label",
     (row) => {
       const expected =
-        SEAT_HOLDING.includes(row.status) &&
+        LIVE_STATUSES.includes(row.status) &&
         !isPastEvent({ status: row.eventStatus, ends_at: row.endsAt }, now);
       expect(matchesWhere(row)).toBe(expected);
     },
@@ -426,21 +427,16 @@ describe("EventsService", () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it("holds seats with a conditional decrement and emails both sides", async () => {
+  it("takes no seats for a request and emails both sides", async () => {
     const registration = await service.register(1, {
       event_id: 1,
       seats: 2,
       accepted_terms: true,
     });
 
-    expect(prismaMock.event.updateMany).toHaveBeenCalledWith({
-      where: {
-        id: 1,
-        status: EventStatus.PUBLISHED,
-        available_seats: { gte: 2 },
-      },
-      data: { available_seats: { decrement: 2 } },
-    });
+    // The studio's approval takes the seats; a request only waits for it.
+    expect(prismaMock.event.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.event.update).not.toHaveBeenCalled();
     expect(prismaMock.eventRegistration.create).toHaveBeenCalledWith(
       containing({
         data: containing({
@@ -499,10 +495,17 @@ describe("EventsService", () => {
     ).rejects.toThrow("already have a seat request");
 
     prismaMock.eventRegistration.findUnique.mockResolvedValue(null);
-    prismaMock.event.updateMany.mockResolvedValue({ count: 0 });
     await expect(
       service.register(1, { event_id: 1, seats: 4, accepted_terms: true }),
     ).rejects.toThrow("Only 3 seats left");
+
+    prismaMock.event.findUnique.mockResolvedValue(
+      eventRow({ available_seats: 0 }),
+    );
+    await expect(
+      service.register(1, { event_id: 1, seats: 1, accepted_terms: true }),
+    ).rejects.toThrow("This event is full");
+    expect(prismaMock.event.updateMany).not.toHaveBeenCalled();
 
     prismaMock.event.findUnique.mockResolvedValue(
       eventRow({ starts_at: new Date(Date.now() - 1000) }),
@@ -516,16 +519,125 @@ describe("EventsService", () => {
     ).rejects.toThrow("between 1 and 4");
   });
 
-  it("says registrations have closed when the evening was called off mid-hold", async () => {
-    prismaMock.eventRegistration.findUnique.mockResolvedValue(null);
-    prismaMock.event.updateMany.mockResolvedValue({ count: 0 });
-    prismaMock.event.findUnique
-      .mockResolvedValueOnce(eventRow())
-      .mockResolvedValueOnce(eventRow({ status: EventStatus.CANCELLED }));
+  it("says registrations have closed for an evening that was called off", async () => {
+    prismaMock.event.findUnique.mockResolvedValue(
+      eventRow({ status: EventStatus.CANCELLED }),
+    );
 
     await expect(
       service.register(1, { event_id: 1, seats: 1, accepted_terms: true }),
     ).rejects.toThrow("Registrations for this event have closed");
+    expect(prismaMock.eventRegistration.create).not.toHaveBeenCalled();
+  });
+
+  it("asks for exactly the free seats, since pending requests hold none", async () => {
+    prismaMock.event.findUnique.mockResolvedValue(
+      eventRow({ available_seats: 2 }),
+    );
+
+    await expect(
+      service.register(1, { event_id: 1, seats: 2, accepted_terms: true }),
+    ).resolves.toMatchObject({ status: RegistrationStatus.PENDING });
+  });
+
+  describe("applyStatus", () => {
+    beforeEach(() => {
+      prismaMock.eventRegistration.findUniqueOrThrow.mockResolvedValue(
+        registrationRow({ status: RegistrationStatus.CONFIRMED }),
+      );
+    });
+
+    it.each([RegistrationStatus.APPROVED, RegistrationStatus.CONFIRMED])(
+      "takes the seats with a conditional decrement when a request moves to %s",
+      async (next) => {
+        await service.applyStatus(registrationRow() as never, next);
+
+        expect(prismaMock.event.updateMany).toHaveBeenCalledWith({
+          where: {
+            id: 1,
+            status: EventStatus.PUBLISHED,
+            available_seats: { gte: 2 },
+          },
+          data: { available_seats: { decrement: 2 } },
+        });
+        expect(prismaMock.event.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it("refuses an approval that would overbook and names the free seats", async () => {
+      prismaMock.event.updateMany.mockResolvedValue({ count: 0 });
+      prismaMock.event.findUnique.mockResolvedValue({
+        status: EventStatus.PUBLISHED,
+        available_seats: 1,
+      });
+
+      await expect(
+        service.applyStatus(
+          registrationRow() as never,
+          RegistrationStatus.APPROVED,
+        ),
+      ).rejects.toThrow("Not enough seats left: 2 asked, 1 free");
+      expect(
+        prismaMock.eventRegistration.findUniqueOrThrow,
+      ).not.toHaveBeenCalled();
+      expect(mailMock.enqueue).not.toHaveBeenCalled();
+    });
+
+    it("refuses an approval once the evening is no longer published", async () => {
+      prismaMock.event.updateMany.mockResolvedValue({ count: 0 });
+      prismaMock.event.findUnique.mockResolvedValue({
+        status: EventStatus.CANCELLED,
+        available_seats: 8,
+      });
+
+      await expect(
+        service.applyStatus(
+          registrationRow() as never,
+          RegistrationStatus.CONFIRMED,
+        ),
+      ).rejects.toThrow("This event is no longer open");
+    });
+
+    it("gives no seats back when a pending request is turned down", async () => {
+      prismaMock.eventRegistration.findUniqueOrThrow.mockResolvedValue(
+        registrationRow({ status: RegistrationStatus.REJECTED }),
+      );
+
+      await service.applyStatus(
+        registrationRow() as never,
+        RegistrationStatus.REJECTED,
+        "Full",
+      );
+
+      expect(prismaMock.event.update).not.toHaveBeenCalled();
+      expect(prismaMock.event.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("neither takes nor gives seats when an approved place is confirmed", async () => {
+      await service.applyStatus(
+        registrationRow({ status: RegistrationStatus.APPROVED }) as never,
+        RegistrationStatus.CONFIRMED,
+      );
+
+      expect(prismaMock.event.update).not.toHaveBeenCalled();
+      expect(prismaMock.event.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  it("gives back no seats when a guest withdraws a pending request", async () => {
+    prismaMock.eventRegistration.findFirst.mockResolvedValue(registrationRow());
+    prismaMock.eventRegistration.findUniqueOrThrow.mockResolvedValue(
+      registrationRow({ status: RegistrationStatus.CANCELLED }),
+    );
+
+    await service.cancel(1, "EV-1", null);
+
+    expect(prismaMock.event.update).not.toHaveBeenCalled();
+    expect(prismaMock.eventRegistration.updateMany).toHaveBeenCalledWith(
+      containing({
+        where: { id: "EV-1", status: RegistrationStatus.PENDING },
+      }),
+    );
   });
 
   it("returns seats on customer cancellation before confirmation", async () => {

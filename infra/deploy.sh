@@ -169,6 +169,19 @@ mv "$ENV_STAGE/docker" infra/docker/.env
 rmdir "$ENV_STAGE"
 trap - EXIT
 
+# The data services listen on the tailnet, so they must not run on the local-dev passwords.
+# The values are read back from Compose itself, so quoting, comments and shell overrides resolve
+# exactly as they will at start; they must be URL-safe as they land in connection strings.
+compose_env="$(docker compose -f infra/docker/docker-compose.api.yml config --environment)"
+for name in POSTGRES_PASSWORD RABBITMQ_PASSWORD REDIS_PASSWORD; do
+  value="$(printf '%s\n' "$compose_env" | sed -n "s/^$name=//p" | tail -n 1)"
+  if ! [[ "$value" =~ ^[A-Za-z0-9._~-]{16,}$ ]]; then
+    echo "infra/docker/.env (R2 docker/.env.prod) needs $name set to a random URL-safe value of 16+ characters" >&2
+    exit 1
+  fi
+done
+unset compose_env value
+
 # Data services listen on the tailnet address only; the API stays on loopback behind nginx.
 # Written on every run so a refreshed env file or a changed tailnet address never leaves them on loopback.
 sed -i '/^BIND_HOST=/d;/^API_BIND_HOST=/d' infra/docker/.env

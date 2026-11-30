@@ -309,7 +309,7 @@ describe("booking status helpers", () => {
         "Requested",
         "current",
         "12 Sep",
-        "We have your request and are holding the wheel for you.",
+        "We have your request. The wheel is yours once the studio approves it.",
       ],
       [
         "Approved",
@@ -334,7 +334,12 @@ describe("booking status helpers", () => {
       }),
     ).toEqual([
       ["Requested", "done", "12 Sep", null],
-      ["Approved", "current", "13 Sep", "Payment details are on WhatsApp."],
+      [
+        "Approved",
+        "current",
+        "13 Sep",
+        "Your session is held. Payment details are on WhatsApp.",
+      ],
       [
         "Confirmed",
         "upcoming",

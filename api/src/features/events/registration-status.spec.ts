@@ -9,8 +9,10 @@ import {
   canTransition,
   customerCanCancel,
   isPaidPlace,
+  LIVE_STATUSES,
   nextAdminStatuses,
   releasesSeats,
+  SEAT_HOLDING,
   takesSeats,
 } from "./registration-status";
 
@@ -118,18 +120,49 @@ describe("registration status rules", () => {
     ).not.toThrow();
   });
 
-  it("releases seats when leaving a holding state and takes them when re-entering", () => {
+  it("holds seats only once the studio accepts, while a pending request stays live", () => {
+    expect(SEAT_HOLDING).toEqual([
+      RegistrationStatus.APPROVED,
+      RegistrationStatus.CONFIRMED,
+    ]);
+    expect(LIVE_STATUSES).toEqual([
+      RegistrationStatus.PENDING,
+      RegistrationStatus.APPROVED,
+      RegistrationStatus.CONFIRMED,
+    ]);
+  });
+
+  it("takes seats when a pending request is approved or confirmed", () => {
+    expect(
+      takesSeats(RegistrationStatus.PENDING, RegistrationStatus.APPROVED),
+    ).toBe(true);
+    expect(
+      takesSeats(RegistrationStatus.PENDING, RegistrationStatus.CONFIRMED),
+    ).toBe(true);
+    expect(
+      takesSeats(RegistrationStatus.APPROVED, RegistrationStatus.CONFIRMED),
+    ).toBe(false);
+    // A rebooked row starts pending again and holds nothing.
+    expect(
+      takesSeats(RegistrationStatus.CANCELLED, RegistrationStatus.PENDING),
+    ).toBe(false);
+  });
+
+  it("releases seats only when an accepted place closes", () => {
     expect(
       releasesSeats(RegistrationStatus.PENDING, RegistrationStatus.REJECTED),
+    ).toBe(false);
+    expect(
+      releasesSeats(RegistrationStatus.PENDING, RegistrationStatus.CANCELLED),
+    ).toBe(false);
+    expect(
+      releasesSeats(RegistrationStatus.APPROVED, RegistrationStatus.REJECTED),
+    ).toBe(true);
+    expect(
+      releasesSeats(RegistrationStatus.CONFIRMED, RegistrationStatus.CANCELLED),
     ).toBe(true);
     expect(
       releasesSeats(RegistrationStatus.APPROVED, RegistrationStatus.CONFIRMED),
-    ).toBe(false);
-    expect(
-      takesSeats(RegistrationStatus.CANCELLED, RegistrationStatus.PENDING),
-    ).toBe(true);
-    expect(
-      takesSeats(RegistrationStatus.PENDING, RegistrationStatus.APPROVED),
     ).toBe(false);
   });
 });

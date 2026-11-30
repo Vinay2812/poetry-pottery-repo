@@ -20,7 +20,7 @@ const meta = {
     pendingBookings: "2",
     unreadMessages: "7",
     newCommissions: "3",
-    upcomingVisits: "2",
+    waitingVisits: "2",
   },
 } satisfies Meta<typeof DashboardStats>;
 
@@ -38,7 +38,7 @@ export const QuietMonth: Story = {
     pendingBookings: "0",
     unreadMessages: "0",
     newCommissions: "0",
-    upcomingVisits: "0",
+    waitingVisits: "0",
   },
 };
 
