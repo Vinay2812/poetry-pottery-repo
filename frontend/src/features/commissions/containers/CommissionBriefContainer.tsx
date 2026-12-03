@@ -99,7 +99,7 @@ export function CommissionBriefContainer({
         const request = result.data?.createCommissionRequest;
         if (!request) throw new Error("The brief did not reach the studio");
         clearPhotos();
-        setSentAskUrl(toCommissionAskUrl(whatsappNumber, values));
+        setSentAskUrl(toCommissionAskUrl(whatsappNumber, values, request.id));
         setSent({
           reference: request.id,
           summary: toBriefSummary(

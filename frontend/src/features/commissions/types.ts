@@ -118,10 +118,16 @@ export function toCommissionInput(
   };
 }
 
-// The same brief, written out for someone who would rather send it on WhatsApp.
-export function toCommissionMessage(values: CommissionFormValues): string {
+// The same brief, written out for someone who would rather send it on WhatsApp; once sent, it carries the reference.
+export function toCommissionMessage(
+  values: CommissionFormValues,
+  reference: string | null = null,
+): string {
   const lines = [
-    "Hi, I would like a piece made to order.",
+    reference
+      ? "Hi, I have sent a brief for a piece made to order."
+      : "Hi, I would like a piece made to order.",
+    reference ? `Reference: ${reference}` : null,
     values.pieceType ? `Piece: ${values.pieceType}` : null,
     values.size ? `Size: ${values.size}` : null,
     values.glaze ? `Glaze: ${values.glaze}` : null,
@@ -134,9 +140,13 @@ export function toCommissionMessage(values: CommissionFormValues): string {
 export function toCommissionAskUrl(
   whatsappNumber: string,
   values: CommissionFormValues,
+  reference: string | null = null,
 ): string | null {
   if (whatsappNumber.replace(/\D/g, "").length === 0) return null;
-  return buildWhatsAppUrl(whatsappNumber, toCommissionMessage(values));
+  return buildWhatsAppUrl(
+    whatsappNumber,
+    toCommissionMessage(values, reference),
+  );
 }
 
 // A brief that came back with a reference is worth repeating back in one line.

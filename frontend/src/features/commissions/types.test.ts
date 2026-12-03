@@ -89,6 +89,18 @@ describe("toCommissionMessage", () => {
     );
   });
 
+  it("leads with the reference once the brief has been sent", () => {
+    expect(toCommissionMessage(values(), "CR-7QK2")).toBe(
+      [
+        "Hi, I have sent a brief for a piece made to order.",
+        "Reference: CR-7QK2",
+        "Piece: Mug",
+        "Size: Short (150 ml)",
+        "Glaze: Ocean Blue",
+      ].join("\n"),
+    );
+  });
+
   it("still says something useful before anything is typed", () => {
     expect(toCommissionMessage(EMPTY_COMMISSION_FORM)).toBe(
       "Hi, I would like a piece made to order.",
@@ -104,7 +116,7 @@ describe("toCommissionAskUrl", () => {
   });
 
   it("offers nothing when the studio has no WhatsApp number", () => {
-    expect(toCommissionAskUrl("", values())).toBeNull();
+    expect(toCommissionAskUrl("", values(), "CR-7QK2")).toBeNull();
     expect(toCommissionAskUrl("   ", values())).toBeNull();
   });
 });
